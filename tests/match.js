@@ -11,8 +11,9 @@ await p.evaluate(()=>{
   const st=(id,series)=>({studyId:{studyInstanceId:id,dataSource:'P'},series});
   const cur=Object.assign(st('CUR',[ser('T1 sag MPRAGE',SAG,'pick'),ser('T2 ax',AX)]),{dateTime:'2026-01-01T10:00:00',procedure:{d:'MRI Brain'}});
   window.__studies={A:st('A',[ser('Ax T1 MPRAGE',AX),ser('T2 sag',SAG),ser('T1 sagittal MPRAGE2',SAG),ser('T1 sag MPRAGE +C',SAG)]),
-    B:st('B',[ser('T1 SAG MPRAGE',COR),ser('sag 3D T1 mprage',SAG)]),C:st('C',[ser('DWI',AX),ser('FLAIR ax',AX)]),D:st('D',[ser('t1 sag mprage',SAG),ser('T1 sag MPRAGE2',SAG)]),
+    B:st('B',[ser('T1 MPRAGE',COR),ser('sag 3D T1 mprage',SAG)]),C:st('C',[ser('DWI',AX),ser('FLAIR ax',AX)]),D:st('D',[ser('t1 sag mprage',SAG),ser('T1 sag MPRAGE2',SAG)]),
     E:Object.assign(st('E',[ser('T1 sag MPRAGE',SAG)]),{dateTime:'2026-05-01T10:00:00',procedure:{d:'MRI Brain'}}),
+    H:st('H',[ser('COR FLAIR MPR',SAG),ser('T1 SAG MPRAGE',SAG)]),
     G:Object.assign(st('G',[ser('T1 sag MPRAGE',SAG)]),{dateTime:'2024-05-01T10:00:00',procedure:{d:'MRI Shoulder Left'}})};
   window.__names=()=>Object.values(window.__studies).map(s=>s.series.map(x=>x.dispName).join('|')).join(' / ');
   window.__before=window.__names();
@@ -25,11 +26,11 @@ await p.evaluate(()=>{
     StudyIdentifier:{isMatching:isM},StudyContext:{currentStudy:cur,currentStudyId:cur.studyId,getStudy:()=>null}}}};});
 await p.addScriptTag({content:src});await p.waitForTimeout(1600);
 const fails=[];
-await p.evaluate(()=>{const V=window.vendor.app.viewer;new V.LayoutController().compareSimilarSeries({description:'T1 sag MPRAGE',studyId:V.StudyContext.currentStudyId,seriesId:'pick',studyIds:['CUR','A','B','C','D','E','G'].map(x=>({studyInstanceId:x,dataSource:'P'}))})});
+await p.evaluate(()=>{const V=window.vendor.app.viewer;new V.LayoutController().compareSimilarSeries({description:'T1 sag MPRAGE',studyId:V.StudyContext.currentStudyId,seriesId:'pick',studyIds:['CUR','A','B','C','D','E','G','H'].map(x=>({studyInstanceId:x,dataSource:'P'}))})});
 await p.waitForTimeout(200);
 const r=await p.evaluate(()=>({res:window.__res,same:window.__names()===window.__before,own:Object.prototype.hasOwnProperty.call(window.vendor.app.viewer.StudyService.instance,'loadStudy'),fn:typeof window.vendor.app.viewer.StudyService.instance.loadStudy}));
 console.log(JSON.stringify(r));
-const want={A:2,B:1,C:-1,D:0,E:-1,G:-1};
+const want={A:2,B:1,C:-1,D:0,E:-1,G:-1,H:1};
 for(const k in want)if(r.res[k]!==want[k])fails.push(k+' got '+r.res[k]+' want '+want[k]);
 if(!r.same)fails.push('names changed');if(!r.own||r.fn!=='function')fails.push('loadStudy not restored');
 console.log(fails.length||errs.length?'FAIL':'PASS',fails,errs);await b.close();if(fails.length||errs.length)process.exit(1)})();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.38.1
+// @version      0.38.2
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -4892,7 +4892,12 @@
     return { w, post: has(/\bpost\b/), fs: has(/\bfs\b|fatsat|fat sat|spair|spir|\bfst\b|water/), d3: has(/3d|mprage|cube|space|vista|bravo|vibe/),
       loc: has(/\bloc\b|locali|scout|survey|plan\b|\bpos\b/), words };
   };
+  // The plane the name gives (a reformat keeps its source's cosines, so the
+  // name wins), else the row and column direction cosines.
+  const namePlane = (n) => { n = cmpNorm(n); return /\bsag(ittal)?\b/.test(n) ? 'sag' : /\bcor(onal)?\b/.test(n) ? 'cor' : /\b(ax|axial|tra|trans|transverse)\b/.test(n) ? 'ax' : ''; };
   const cmpPlane = (sr) => {
+    const np = namePlane(cmpName(sr));
+    if (np) return np;
     const im = sr.images && sr.images[0];
     const r = [sr.rdcX, sr.rdcY, sr.rdcZ], c = [sr.cdcX, sr.cdcY, sr.cdcZ];
     let a = r.every(Number.isFinite) && c.every(Number.isFinite) ? [r, c] : null;
@@ -4990,10 +4995,10 @@
     .Vtype_FI_IV > .vt-cmp { display: inline-flex !important; align-items: center; justify-content: center; width: 18px; height: 18px;
       margin: 0; padding: 0; border: 0; background: none; color: ${C.soft}; cursor: pointer; pointer-events: auto; vertical-align: middle; }
     .Vtype_FI_IV > .vt-cmp:hover { color: ${C.bright}; }
+    html.vt-cmp-open [id^="FrameView"] .Vtype_FI_IV > .vt-cmp { display: none !important; }
     .Vtype_FI_IV > .vt-cmp svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   `);
   const CMP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z M12 5v14"/></svg>';
-  const CMP_X_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12 M18 6L6 18"/></svg>';
   // A comparison is open while the layout shows the viewer's generated
   // compare step; pressing compare again then closes it (the viewer's own
   // toggle). Only the step's flag and whether its name holds the viewer's
@@ -5031,10 +5036,12 @@
   function compareIcons() {
     const V = prefs.on && findNS(), on = !!V, open = on && !!tryq(() => compareOpen(V));
     document.documentElement.classList.toggle('vt-cmp-on', on);
+    // (while a comparison is open its bar's Close does this, so the icon goes)
+    document.documentElement.classList.toggle('vt-cmp-open', open);
     for (const v of document.querySelectorAll('[id^="FrameView"] .Vtype_FI_IV')) {
       let b = v.querySelector(':scope > .vt-cmp');
       if (!on) { if (b) b.remove(); continue; }
-      const look = () => { if (b.vtOpen === open) return; b.vtOpen = open; b.innerHTML = open ? CMP_X_SVG : CMP_SVG; b.title = open ? 'Close comparison (Alt+G)' : 'Compare with priors (Alt+G)'; };
+      const look = () => { if (b.vtLook) return; b.vtLook = true; b.innerHTML = CMP_SVG; b.title = 'Compare with priors (Alt+G)'; };
       if (b) { look(); if (v.firstElementChild !== b) v.insertBefore(b, v.firstChild); continue; }
       b = document.createElement('span');
       b.className = 'vt-cmp'; b.setAttribute('role', 'button'); look();

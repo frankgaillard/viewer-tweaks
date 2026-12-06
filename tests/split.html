@@ -14,11 +14,15 @@ canvas{position:absolute;left:0;top:0}
 (function(){
   class Rect{constructor(l,t,w,h){this.left=l;this.top=t;this.width=w;this.height=h}isEqual(r){return !!r&&r.left===this.left&&r.top===this.top&&r.width===this.width&&r.height===this.height}}
   window.__calls=[];
+  // The picture's own size, as the viewer's loader sets it (updateTransform).
+  class ImageData{updateTransform(vp){this.vp=vp.width+'x'+vp.height;return true}}
+  class VolumeData extends ImageData{constructor(){super();this.overlayData=new ImageData()}updateTransform(vp,paired){this.paired=paired;const r=super.updateTransform(vp,paired);this.overlayData.updateTransform(vp);return r}}
   const frame=document.getElementById('FrameView0_IV');
-  class TVM{constructor(i,f){this.i=i;this.f=f;this.div=document.createElement('div');this.div.className='TileView_IV';this.div.id='FrameView0_IV_Tile'+i;this.cv=document.createElement('canvas');this.div.appendChild(this.cv);frame.appendChild(this.div);this.tileDimension=null}
+  class TVM{constructor(i,f){this.i=i;this.f=f;this.div=document.createElement('div');this.div.className='TileView_IV';this.div.id='FrameView0_IV_Tile'+i;this.cv=document.createElement('canvas');this.div.appendChild(this.cv);frame.appendChild(this.div);this.tileDimension=null;this.img=new VolumeData()}
     isQuadrantView(){return this.f.tileVMArray.length===4}
     getTileView(){return{getTileViewportDiv:()=>this.div}}
-    getTileModel(){return{render:null}}
+    getTileModel(){return{render:null,getImageData:()=>this.img}}
+    getViewportRect(){const d=this.tileDimension;return new Rect(0,0,d.width,d.height)}
     setTileDimension(r){this.tileDimension=r;const s=this.div.style;s.left=r.left+'px';s.top=r.top+'px';s.width=r.width+'px';s.height=r.height+'px';this.cv.width=r.width;this.cv.height=r.height;window.__calls.push('dim'+this.i+':'+r.width+'x'+r.height)}}
   class FVM{constructor(){this.tileVMArray=[];this.span={spanCount:1}}
     getTileViewModelArray(){return this.tileVMArray}
@@ -28,6 +32,6 @@ canvas{position:absolute;left:0;top:0}
     changedProperty(t,x){window.__calls.push('changed:'+t)}}
   const f=new FVM();for(let i=0;i<4;i++)f.tileVMArray.push(new TVM(i,f));f.setFrameSize(804,804);
   window.__f=f;
-  window.vendor={app:{viewer:{PropertyChangeType:{Rotate:16384},MainViewModel:{getInstance:()=>({getFrameVMKeys:()=>[0],getFrameViewModel:()=>f})}}}};
+  window.vendor={app:{viewer:{ImageData,VolumeData,PropertyChangeType:{Rotate:16384},MainViewModel:{getInstance:()=>({getFrameVMKeys:()=>[0],getFrameViewModel:()=>f})}}}};
 })();
 </script></body></html>

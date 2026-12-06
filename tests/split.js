@@ -23,6 +23,13 @@ if(!(w[0]>=495&&w[0]<=505&&w[1]===800-w[0]&&w[2]===w[0]&&w[3]===w[1]))errs.push(
 if(await p.evaluate(()=>window.__seen.length))errs.push('viewer saw the handle press');
 if(!(await p.evaluate(()=>window.__calls.includes('changed:16384'))))errs.push('no re-render');
 if(!d1.includes('cv'+w[0]))errs.push('canvas not resized');
+// the loader sizes every picture by the first tile while scrolling: with
+// the split each picture keeps its own tile's size
+// (the overlay too, and a second argument passed on); a picture of no tile
+// is left alone
+const ld=await p.evaluate(()=>{const ts=window.__f.tileVMArray,r0=ts[0].getViewportRect();return ts.map(t=>{t.img.updateTransform(r0,'p');return t.img.vp+'/'+t.img.overlayData.vp+'/'+t.tileDimension.width+'x'+t.tileDimension.height+'/'+t.img.paired})});
+console.log('loader sizes',JSON.stringify(ld));if(ld.some(x=>{const [a,o,b,q]=x.split('/');return a!==b||o!==b||q!=='p'}))errs.push('loader size not per tile');
+const stray=await p.evaluate(()=>{const i=new window.vendor.app.viewer.VolumeData(),r0=window.__f.tileVMArray[0].getViewportRect();i.updateTransform(r0);return i.vp===r0.width+'x'+r0.height});if(!stray)errs.push('stray picture changed');
 // the handle follows
 v=await mid('.vt-split .vt-sv');const t1=await p.evaluate(()=>{const a=document.getElementById('FrameView0_IV_Tile0').getBoundingClientRect(),b=document.getElementById('FrameView0_IV_Tile1').getBoundingClientRect();return (a.right+b.left)/2});console.log('handle at',v[0],'gap at',t1);
 if(Math.abs(v[0]-t1)>1)errs.push('handle not on the gap');

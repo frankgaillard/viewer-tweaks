@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.39.0
+// @version      0.39.1
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -2309,6 +2309,53 @@
       p.__vtSplit = true;
       return true;
     }
+    // While scrolling, the viewer's picture loader sizes every picture in a
+    // frame by the frame's first tile (updateTransform(firstTile's rect)):
+    // right for equal quarters, but with the split the other tiles' pictures
+    // come out the wrong shape until the scroll ends. So in a split frame,
+    // a picture of another tile given the first tile's size gets its own
+    // tile's size instead.
+    function ownTileRect(img, vp) {
+      if (!splitOn.size || !img || !vp || !(vp.width > 0) || !(vp.height > 0)) return vp;
+      for (const f of splitOn) {
+        const ts = quadTiles(f);
+        if (!ts) continue;
+        const r0 = quiet(() => ts[0].getViewportRect());
+        if (!r0 || r0.width !== vp.width || r0.height !== vp.height) continue;
+        // The picture is the tile's own, or at least shares its transformation.
+        const tr = quiet(() => img.getTransformation());
+        const isTile = (t) => { const d = quiet(() => t.getTileModel().getImageData()); return !!d && (d === img || (!!tr && quiet(() => d.getTransformation()) === tr)); };
+        if (isTile(ts[0])) return vp;
+        for (let i = 1; i < 4; i++) {
+          if (!isTile(ts[i])) continue;
+          const r = quiet(() => ts[i].getViewportRect());
+          return r && r.width > 0 && r.height > 0 && (r.width !== vp.width || r.height !== vp.height) ? r : vp;
+        }
+      }
+      return vp;
+    }
+    function patchLoaderSize() {
+      const V = NS();
+      if (!V || patchLoaderSize.done) return;
+      let n = 0;
+      for (const name of ['ImageData', 'VolumeData']) {
+        const P = quiet(() => V[name].prototype);
+        if (!P || !Object.prototype.hasOwnProperty.call(P, 'updateTransform')) continue;
+        // Its own mark: VolumeData inherits ImageData's.
+        if (Object.prototype.hasOwnProperty.call(P, '__vtVp')) { n++; continue; }
+        const base = P.updateTransform;
+        P.updateTransform = function (vp) {
+          if (!splitOn.size || !enabled || Date.now() < pausedUntil) return base.apply(this, arguments);
+          const args = [...arguments];
+          const r = quiet(() => ownTileRect(this, vp));
+          if (r) args[0] = r;
+          return base.apply(this, args);
+        };
+        Object.defineProperty(P, '__vtVp', { value: true });
+        n++;
+      }
+      if (n === 2) patchLoaderSize.done = true;
+    }
     // Lay the tiles out again (through the viewer, so it knows the sizes)
     // and render them afresh.
     function relayout(f, live) {
@@ -2329,6 +2376,7 @@
       const ts = quadTiles(f);
       if (!ts) return;
       patchSplit(f);
+      quiet(patchLoaderSize);
       if (!splitInit.has(f)) { splitInit.add(f); if (split.x !== 0.5 || split.y !== 0.5) quiet(() => relayout(f)); }
       const divs = ts.map((t) => quiet(() => t.getTileView().getTileViewportDiv()));
       const frame = divs[0] && divs[0].parentElement;

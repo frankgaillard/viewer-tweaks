@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.36.1
+// @version      0.36.2
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -4768,6 +4768,18 @@
     .Vtype_FI_IV > .vt-cmp svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   `);
   const CMP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z M12 5v14"/></svg>';
+  const CMP_X_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12 M18 6L6 18"/></svg>';
+  // A comparison is open while the layout shows the viewer's generated
+  // compare step; pressing compare again then closes it (the viewer's own
+  // toggle). Only the step's flag and whether its name holds the viewer's
+  // compare label are checked.
+  function compareOpen(V) {
+    const lm = tryq(() => V.LayoutManager.instance || V.LayoutManager._instance), L = V.LayoutLocalText;
+    const st = lm && tryq(() => lm.layoutModel.getStep());
+    if (!st || !L || !L.G3087) return false;
+    const gen = tryq(() => st.generated ?? st._generated), nm = tryq(() => st.name);
+    return !!gen && typeof nm === 'string' && nm.indexOf(L.G3087) >= 0;
+  }
   // The view the icon belongs to (the one in focus, if it is in that frame).
   function tileOfFrame(V, frame) {
     const mvm = tryq(() => V.MainViewModel.getInstance());
@@ -4789,16 +4801,18 @@
     // (that view in focus first, as a click on it would)
     tryq(() => V.MainViewModel.getInstance().focusTile(t, true));
     tryq(() => h.executeActionByType(A.CompareSimilarSeries, (V.ViewType && V.ViewType.Viewer) ?? 0, '', null, t));
+    for (const ms of [300, 1200]) setTimeout(compareIcons, ms);
   }
   function compareIcons() {
-    const on = prefs.on && !!findNS();
+    const V = prefs.on && findNS(), on = !!V, open = on && !!tryq(() => compareOpen(V));
     document.documentElement.classList.toggle('vt-cmp-on', on);
     for (const v of document.querySelectorAll('[id^="FrameView"] .Vtype_FI_IV')) {
       let b = v.querySelector(':scope > .vt-cmp');
       if (!on) { if (b) b.remove(); continue; }
-      if (b) { if (v.firstElementChild !== b) v.insertBefore(b, v.firstChild); continue; }
+      const look = () => { if (b.vtOpen === open) return; b.vtOpen = open; b.innerHTML = open ? CMP_X_SVG : CMP_SVG; b.title = open ? 'Close comparison (Alt+G)' : 'Compare with priors (Alt+G)'; };
+      if (b) { look(); if (v.firstElementChild !== b) v.insertBefore(b, v.firstChild); continue; }
       b = document.createElement('span');
-      b.className = 'vt-cmp'; b.setAttribute('role', 'button'); b.title = 'Compare with priors (Alt+G)'; b.innerHTML = CMP_SVG;
+      b.className = 'vt-cmp'; b.setAttribute('role', 'button'); look();
       for (const ev of ['pointerdown', 'mousedown', 'dblclick', 'contextmenu']) b.addEventListener(ev, (e) => { e.stopPropagation(); if (ev !== 'contextmenu') e.preventDefault(); });
       b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); compareFrom(b); });
       v.insertBefore(b, v.firstChild);

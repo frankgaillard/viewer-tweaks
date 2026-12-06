@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.38.2
+// @version      0.39.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -4825,7 +4825,7 @@
     P.notifyContainer = function (m) {
       try {
         const fresh = prefs.on && !cmpPass && m && m.operation === E.SameSeriesComparisons && !tryq(() => compareOpen(V));
-        if (fresh) { cmpLast = null; cmpBlocked = false; }
+        if (fresh) { cmpLast = null; cmpBlocked = false; if (!cmpReopen) cmpDrop = null; }
         if (fresh && (m.mgLayoutStepId === undefined || m.mgLayoutStepId === null) && Array.isArray(m.studyIds) && m.studyIds.length > 1 && m.studyId) {
           const low = (x) => (x ? String(x).toLowerCase() : ''), pick = m.studyId, ds = low(pick.dataSource);
           const same = (id) => id && id.studyInstanceId === pick.studyInstanceId && low(id.dataSource) === ds;
@@ -4892,20 +4892,28 @@
     return { w, post: has(/\bpost\b/), fs: has(/\bfs\b|fatsat|fat sat|spair|spir|\bfst\b|water/), d3: has(/3d|mprage|cube|space|vista|bravo|vibe/),
       loc: has(/\bloc\b|locali|scout|survey|plan\b|\bpos\b/), words };
   };
-  // The plane the name gives (a reformat keeps its source's cosines, so the
-  // name wins), else the row and column direction cosines.
-  const namePlane = (n) => { n = cmpNorm(n); return /\bsag(ittal)?\b/.test(n) ? 'sag' : /\bcor(onal)?\b/.test(n) ? 'cor' : /\b(ax|axial|tra|trans|transverse)\b/.test(n) ? 'ax' : ''; };
-  const cmpPlane = (sr) => {
-    const np = namePlane(cmpName(sr));
-    if (np) return np;
-    const im = sr.images && sr.images[0];
-    const r = [sr.rdcX, sr.rdcY, sr.rdcZ], c = [sr.cdcX, sr.cdcY, sr.cdcZ];
-    let a = r.every(Number.isFinite) && c.every(Number.isFinite) ? [r, c] : null;
-    if (!a && im) { const r2 = [im.rowCosX, im.rowCosY, im.rowCosZ], c2 = [im.colCosX, im.colCosY, im.colCosZ]; if (r2.every(Number.isFinite) && c2.every(Number.isFinite)) a = [r2, c2]; }
-    if (!a) return '';
-    const [u, v] = a, nx = Math.abs(u[1] * v[2] - u[2] * v[1]), ny = Math.abs(u[2] * v[0] - u[0] * v[2]), nz = Math.abs(u[0] * v[1] - u[1] * v[0]);
+  // A series' plane: its own direction cosines where it has them (right
+  // for reformats too), else its first image's, else its name. A reformat's
+  // name may give its source plane first ("FLAIR sag FS MPR Tra"), so the
+  // plane after MPR wins.
+  const MPR_RX = /\b(mpr|reformat\w*|recon\w*|mip|minip)\b/;
+  const namePlane = (n) => {
+    const w = cmpNorm(n).trim().split(' '), of = (x) => /^sag(ittal)?$/.test(x) ? 'sag' : /^cor(onal)?$/.test(x) ? 'cor' : /^(ax|axial|tra|trans|transverse)$/.test(x) ? 'ax' : '';
+    const m = w.findIndex((x) => MPR_RX.test(x));
+    if (m >= 0) for (let i = m + 1; i < w.length; i++) if (of(w[i])) return of(w[i]);
+    for (const x of w) if (of(x)) return of(x);
+    return '';
+  };
+  const cosPlane = (u, v) => {
+    if (!u.every(Number.isFinite) || !v.every(Number.isFinite)) return '';
+    const nx = Math.abs(u[1] * v[2] - u[2] * v[1]), ny = Math.abs(u[2] * v[0] - u[0] * v[2]), nz = Math.abs(u[0] * v[1] - u[1] * v[0]);
     if (!(nx + ny + nz)) return '';
     return nx >= ny && nx >= nz ? 'sag' : ny >= nz ? 'cor' : 'ax';
+  };
+  const cmpPlane = (sr) => {
+    const im = sr.images && sr.images[0];
+    return cosPlane([sr.rdcX, sr.rdcY, sr.rdcZ], [sr.cdcX, sr.cdcY, sr.cdcZ]) ||
+      (im ? cosPlane([im.rowCosX, im.rowCosY, im.rowCosZ], [im.colCosX, im.colCosY, im.colCosZ]) : '') || namePlane(cmpName(sr));
   };
   const cmpSpacing = (sr) => { const x = Number(Array.isArray(sr.imgSpacing) ? sr.imgSpacing[2] : sr.imgSpacing); return Number.isFinite(x) && x > 0 ? x : null; };
   const cmpName = (sr) => (typeof sr.dispName === 'string' ? sr.dispName : '');
@@ -4916,11 +4924,13 @@
     if (sr.images[0] && sr.images[0].localizer) f.loc = true;
     if (f.loc !== (ref.f.loc || ref.loc)) return null;
     if (ref.pl && pl && ref.pl !== pl) return null;
+    // (a reformat whose plane is unknown could be any plane)
+    if (ref.pl && !pl && /\b(mpr|reformat\w*|mip|minip)\b/.test(cmpNorm(cmpName(sr)))) return null;
     if (ref.f.w && f.w && ref.f.w !== f.w) return null;
     if (ref.f.post !== f.post) return null;
     let sc = 0;
     if (ref.f.w && ref.f.w === f.w) sc += 5; else if (ref.f.w || f.w) sc -= 3;
-    if (!ref.pl || !pl) sc -= 1;
+    if (!ref.pl || !pl) sc -= 2;
     if (ref.f.fs !== f.fs) sc -= 1.5;
     if (ref.f.d3 !== f.d3) sc -= 1;
     let both = 0; for (const x of f.words) if (ref.f.words.has(x)) both++;
@@ -4949,7 +4959,7 @@
         const desc = m && m.description, SI = V.StudyIdentifier, SC = V.StudyContext;
         svc = SS.instance;
         if (prefs.on && desc && !m.mgLayoutStepId && svc && typeof svc.loadStudy === 'function' && SI && SC) {
-          const pst = (SC.currentStudy && SI.isMatching(SC.currentStudy.studyId, m.studyId)) ? SC.currentStudy : tryq(() => SC.getStudy(m.studyId));
+          const pst = cmpStudy(V, m.studyId);
           const ref = pst && Array.isArray(pst.series) && pst.series.find((x) => x && x.uuid === m.seriesId);
           if (ref && !ref.isMammo) {
             const flat = String(desc).replace(/\s/g, '').toLowerCase(), cur = SC.currentStudyId, pr = regionOf(pst);
@@ -4960,8 +4970,12 @@
                 try {
                   if (study && Array.isArray(study.series) && !tryq(() => SI.isMatching(cur, study.studyId))) {
                     // (another region or side, or a later study: no series of it matches)
-                    const skip = !regionsFit(pr, regionOf(study)) || isLater(study, pst);
-                    const k = skip ? -1 : cmpPick(ref, study.series);
+                    // (a series picked by hand in this comparison before a Drop comes back)
+                    const own = tryq(() => SI.isMatching(study.studyId, m.studyId));
+                    const ch = own ? m.seriesId : cmpDrop && cmpDrop.chosen && cmpDrop.chosen.get(cmpKey(study.studyId));
+                    const kc = ch ? study.series.findIndex((x) => x && x.uuid === ch) : -1;
+                    const skip = kc < 0 && (!regionsFit(pr, regionOf(study)) || isLater(study, pst));
+                    const k = kc >= 0 ? kc : skip ? -1 : cmpPick(ref, study.series);
                     study.series.forEach((sr, i) => {
                       if (!sr || sr.isMammo) return;
                       const d = Object.getOwnPropertyDescriptor(sr, 'dispName');
@@ -5093,13 +5107,40 @@
     if (cmpLast) cmpSend(V, cmpLast, true);
     for (const ms of [300, 1200]) setTimeout(cmpBars, ms);
   }
+  // The series each view shows now (some may have been swapped by hand),
+  // so the comparison reopens with them. Only series and study identifiers
+  // are read; nothing is kept once the comparison is closed.
+  function cmpRemember(V) {
+    const mvm = tryq(() => V.MainViewModel.getInstance()), SI = V.StudyIdentifier, cur = tryq(() => V.StudyContext.currentStudy);
+    if (!mvm || !SI || !cmpDrop || !cmpLast) return;
+    const chosen = cmpDrop.chosen || (cmpDrop.chosen = new Map()), shown = new Map(), mine = new Set();
+    for (const k of tryq(() => mvm.getFrameVMKeys()) || []) for (const t of tryq(() => mvm.getFrameViewModel(k).getTileViewModelArray()) || []) tryq(() => {
+      const d = t.getTileModel().getImageData(), sid = d && d.imgInfo && d.imgInfo.studyId, uu = d && d.seriesKey;
+      if (!sid || typeof uu !== 'string') return;
+      if (SI.isMatching(sid, cmpLast.studyId)) { mine.add(uu); return; }
+      if (cur && SI.isMatching(sid, cur.studyId)) return;
+      const key = cmpKey(sid), was = shown.get(key);
+      shown.set(key, was === undefined || was === uu ? uu : null);
+    });
+    // (a study showing two different series in two views is left to the matcher)
+    for (const [key, uu] of shown) if (uu) chosen.set(key, uu);
+    // The picked study's own view swapped to one other series: compare that
+    // series from now on.
+    if (mine.size === 1 && !mine.has(cmpLast.seriesId)) {
+      const uu = [...mine][0], st = cmpStudy(V, cmpLast.studyId), sr = st && Array.isArray(st.series) && st.series.find((x) => x && x.uuid === uu);
+      if (sr && typeof sr.dispName === 'string' && sr.dispName) { cmpLast.seriesId = uu; cmpLast.description = sr.dispName; cmpDrop.series = uu; }
+    }
+  }
   function cmpDropOne(V, id) {
     if (!cmpLast || !id || cmpReopen) return;
     if (!cmpDrop || cmpDrop.series !== cmpLast.seriesId) cmpDrop = { series: cmpLast.seriesId, keys: new Set() };
     cmpDrop.keys.add(cmpKey(id));
+    // (the close goes as the comparison was opened; the reopen carries any swap)
+    const shut = Object.assign({}, cmpLast, { studyIds: cmpLast.studyIds.slice() });
+    cmpRemember(V);
     cmpReopen = true;
     const keepDrop = cmpDrop, last = cmpLast, gen = ++cmpGen;
-    cmpSend(V, last, true);
+    cmpSend(V, shut, true);
     setTimeout(cmpBars, 300);
     const t0 = Date.now();
     const fail = () => { cmpReopen = false; cmpDrop = null; cmpBars(); };

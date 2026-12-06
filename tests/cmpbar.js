@@ -9,7 +9,7 @@ await p.setContent('<html><body style="margin:0;background:#000"><div id="wrap" 
 await p.evaluate(()=>{
   const id=(u)=>({studyInstanceId:u,dataSource:'P'}),isM=(a,b)=>!!a&&!!b&&a.studyInstanceId===b.studyInstanceId;
   const st=(u,dt,desc)=>({studyId:id(u),dateTime:dt,procedure:{code:'X1',description:desc}});
-  const cur=st('CUR','2026-01-01T10:00:00','MRI Head Skull Base or Orbit');
+  const cur=st('CUR','2026-01-01T10:00:00','MRI Head Skull Base or Orbit');cur.series=[{uuid:'s',dispName:'T2'},{uuid:'s2',dispName:'T2 cor'}];window.__sent=[];
   const A=st('A','2025-10-01T10:00:00','');A.procedure={code:'X2',detail:{meaning:'MRI Shoulder Right'}};
   const hist=[cur,st('F','2026-06-01T10:00:00','MRI Brain'),A,st('B','2024-07-01T10:00:00','MRI Brain'),st('C','2023-07-01T10:00:00','MRI Head and Neck'),
     st('D','2022-01-01T10:00:00','MRI Skull Base'),st('E','2021-01-01T10:00:00','MRI Knee Left')];
@@ -17,8 +17,8 @@ await p.evaluate(()=>{
   const SC={currentStudy:cur,currentStudyId:cur.studyId,sameViewComparisons:[],getStudy:(x)=>hist.find(h=>isM(h.studyId,x))};
   const draw=(list)=>{const w=document.getElementById('wrap');w.innerHTML='';tiles=list.map((s,i)=>{const f=document.createElement('div');f.id='FrameView'+i+'_IV_Tile0';f.style.cssText='position:relative;flex:1;border:1px solid #333';
     f.innerHTML='<div class="TLRegion_TO_IV" style="position:absolute;top:0;left:0;color:#fff">x</div><div class="vp" style="position:absolute;inset:0"></div>';w.appendChild(f);const vp=f.querySelector('.vp');
-    return{getTileView:()=>({getTileViewportDiv:()=>vp}),getTileModel:()=>({getImageData:()=>({imgInfo:{studyId:s.studyId}})})}})};
-  class MVM{notifyContainer(m){if(m.operation!==10)return;
+    const d={imgInfo:{studyId:s.studyId},seriesKey:i===0?'s':'p'+i};f.__d=d;return{getTileView:()=>({getTileViewportDiv:()=>vp}),getTileModel:()=>({getImageData:()=>d})}})};
+  class MVM{notifyContainer(m){if(m.operation!==10)return;window.__sent.push([m.seriesId,m.description]);
     if(window.__step.generated){window.__step={generated:false,name:'Step 1'};SC.sameViewComparisons=[];draw([cur]);return}
     const pri=m.studyIds.slice(1,4).map(x=>hist.find(h=>isM(h.studyId,x)));window.__opened.push(pri.map(x=>x.studyId.studyInstanceId).join(''));
     SC.sameViewComparisons=pri;window.__step={generated:true,name:'Compare T2'};draw([cur,...pri])}
@@ -40,7 +40,9 @@ const moved=await p.evaluate(()=>{const f=document.querySelector('#FrameView1_IV
 if(!moved)fails.push('overlay text not below the bar');
 const mid=await p.evaluate(()=>{const b=document.querySelector('#FrameView1_IV_Tile0 .vt-cmpbar'),a=b.querySelector('.vt-cb-age').getBoundingClientRect(),r=b.getBoundingClientRect();return Math.abs((a.left+a.right)/2-(r.left+r.right)/2)<20});
 if(!mid)fails.push('age not centred');
+await p.evaluate(()=>{document.querySelector('#FrameView0_IV_Tile0').__d.seriesKey='s2'});
 await p.click('#FrameView1_IV_Tile0 .vt-cb-drop');await p.waitForTimeout(1500);
+const sent=await p.evaluate(()=>window.__sent);const ls=sent[sent.length-1];if(ls[0]!=='s2'||ls[1]!=='T2 cor')fails.push('swapped series not kept '+JSON.stringify(ls));
 o=await p.evaluate(()=>window.__opened);console.log('after drop',o);if(o[1]!=='CD')fails.push('after drop '+o[1]);
 bs=await bars();console.log('bars',JSON.stringify(bs));if(bs.length!==3)fails.push('bars after drop '+bs.length);
 await p.click('#FrameView0_IV_Tile0 .vt-cb-close');await p.waitForTimeout(1500);

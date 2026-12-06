@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.39.1
+// @version      0.39.2
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -108,6 +108,8 @@
     markMpr();
     for (const h of mprHooks) { try { h(want('mpr')); } catch (e) { console.warn('Viewer tweaks: MPR switch', e); } }
     if (typeof syncSwitch === 'function') syncSwitch();
+    // The compare button and bars at once, not at the next second.
+    if (typeof compareIcons === 'function') { try { compareIcons(); cmpBars(); } catch (e) { /* the interval tries again */ } }
   }
 
   // ---- Colours and type ---------------------------------------------------
@@ -1263,7 +1265,7 @@
 
   function update() {
     raf = 0;
-    if (!cubeEl) ensureCube();
+    if (!cubeEl && want('mpr')) ensureCube();
     if (!cubeEl) return;
     const ok = shiftOn && want('mpr') && curTile && curTile.isConnected && draw(curTile);
     cubeEl.classList.toggle('vt-on', !!ok);
@@ -1292,7 +1294,7 @@
   function ovCheck() {
     ovRaf = 0;
     let hit = null;
-    if (ovIn && ovIn.isConnected) {
+    if (skinOn && ovIn && ovIn.isConnected) {
       for (const s of ovIn.querySelectorAll(':scope > .Layer_TO_IV > [class*="Region_TO_IV"]')) {
         const r = s.getBoundingClientRect();
         if (r.width > 0 && ovX >= r.left - OV_PAD && ovX <= r.right + OV_PAD &&
@@ -1308,7 +1310,7 @@
     const t = e.target;
     ovIn = t && t.closest ? t.closest('.TileView_IV') : null;
     ovX = e.clientX; ovY = e.clientY;
-    if (!ovRaf) ovRaf = requestAnimationFrame(ovCheck);
+    if (!ovRaf && (skinOn || ovTile)) ovRaf = requestAnimationFrame(ovCheck);
   }, { capture: true, passive: true });
   const ovClear = () => { ovIn = null; if (!ovRaf) ovRaf = requestAnimationFrame(ovCheck); };
   window.addEventListener('mouseout', (e) => { if (!e.relatedTarget) ovClear(); }, { passive: true });
@@ -1593,12 +1595,12 @@
       if (!P || P.__vtPatched || typeof P.setProjectionMode !== 'function') return;
       const setPM = P.setProjectionMode, upd = P.updateSlabThicknessAndProjectionMode, thick = P.updateSlabThickness;
       P.setProjectionMode = function (mode) {
-        if (!applying && owned.has(this) && four.mode && mode !== V.ProjectionMode.VRT) { applyTo(this, setPM, thick); return; }
+        if (enabled && !applying && owned.has(this) && four.mode && mode !== V.ProjectionMode.VRT) { applyTo(this, setPM, thick); return; }
         return setPM.call(this, mode);
       };
       if (typeof upd === 'function') {
         P.updateSlabThicknessAndProjectionMode = function (t) {
-          if (!applying && owned.has(this) && four.mode && this.getProjectionMode() !== V.ProjectionMode.VRT) { applyTo(this, setPM, thick); return true; }
+          if (enabled && !applying && owned.has(this) && four.mode && this.getProjectionMode() !== V.ProjectionMode.VRT) { applyTo(this, setPM, thick); return true; }
           return upd.call(this, t);
         };
       }
@@ -3036,6 +3038,8 @@
     window.addEventListener('mousedown', (e) => {
       if (synthDown) return; // a click the script is handing to the viewer
       eatUp = false; passNext = false;
+      // Off (avocado or Alt+Shift+M): the viewer's own double-click only.
+      if (!enabled || Date.now() < pausedUntil) { lastPress = null; guard = null; return; }
       if (e.isTrusted !== false) pressAt = Date.now();
       const t = e.target;
       const tile = e.button === 0 && !(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) && t && t.closest ? t.closest('.TileView_IV') : null;
@@ -4012,7 +4016,7 @@
       const g = X.getFileName;
       X.getFileName = function () {
         const out = g.apply(this, arguments), f = exp.fileName, T = V.ExportType || {}, t = arguments[1];
-        if (!f || Date.now() - f.t > 120000 || typeof out !== 'string') return out;
+        if (!enabled || !f || Date.now() - f.t > 120000 || typeof out !== 'string') return out;
         // (only for the type pressed; several images come as one zip)
         if (t !== f.type && !(t === T.ZIP && (f.type === T.PNG || f.type === T.JPEG))) return out;
         const i = out.lastIndexOf('.');
@@ -4525,7 +4529,7 @@
       if (enabled) { endDrag(); resetAll(); clearAll(); }
       enabled = on; failures = 0; pausedUntil = 0;
       // Off: the four tiles back to the viewer's equal layout.
-      if (!enabled) { dropSplit(new Set()); for (const c of document.querySelectorAll('.vt-four')) c.remove(); }
+      if (!enabled) { dropSplit(new Set()); for (const c of document.querySelectorAll('.vt-four')) c.remove(); exp.fileName = null; single = null; came = null; }
     });
     window.addEventListener('keydown', (e) => {
       if (!(e.altKey && e.shiftKey && (e.code === 'KeyM')) || e.repeat) return;
@@ -4872,7 +4876,7 @@
     const f = P.notifyContainer;
     P.notifyContainer = function (m) {
       try {
-        const fresh = prefs.on && !cmpPass && m && m.operation === E.SameSeriesComparisons && !tryq(() => compareOpen(V));
+        const fresh = isOn() && !cmpPass && m && m.operation === E.SameSeriesComparisons && !tryq(() => compareOpen(V));
         if (fresh) { cmpLast = null; cmpBlocked = false; if (!cmpReopen) cmpDrop = null; }
         if (fresh && (m.mgLayoutStepId === undefined || m.mgLayoutStepId === null) && Array.isArray(m.studyIds) && m.studyIds.length > 1 && m.studyId) {
           const low = (x) => (x ? String(x).toLowerCase() : ''), pick = m.studyId, ds = low(pick.dataSource);
@@ -5006,7 +5010,7 @@
       try {
         const desc = m && m.description, SI = V.StudyIdentifier, SC = V.StudyContext;
         svc = SS.instance;
-        if (prefs.on && desc && !m.mgLayoutStepId && svc && typeof svc.loadStudy === 'function' && SI && SC) {
+        if (isOn() && desc && !m.mgLayoutStepId && svc && typeof svc.loadStudy === 'function' && SI && SC) {
           const pst = cmpStudy(V, m.studyId);
           const ref = pst && Array.isArray(pst.series) && pst.series.find((x) => x && x.uuid === m.seriesId);
           if (ref && !ref.isMammo) {
@@ -5096,7 +5100,7 @@
     for (const ms of [300, 1200]) { setTimeout(compareIcons, ms); setTimeout(cmpBars, ms); }
   }
   function compareIcons() {
-    const V = prefs.on && findNS(), on = !!V, open = on && !!tryq(() => compareOpen(V));
+    const V = isOn() && findNS(), on = !!V, open = on && !!tryq(() => compareOpen(V));
     document.documentElement.classList.toggle('vt-cmp-on', on);
     // (while a comparison is open its bar's Close does this, so the icon goes)
     document.documentElement.classList.toggle('vt-cmp-open', open);
@@ -5218,11 +5222,15 @@
     setTimeout(again, 200);
   }
   let cmpWasOpen = false;
+  // A frame given a bar back as it was (the position set only for the bar).
+  const unbar = (f) => { f.removeAttribute('data-vt-cmpbar'); if (f.hasAttribute('data-vt-pos')) { f.removeAttribute('data-vt-pos'); f.style.removeProperty('position'); } };
   function cmpBars() {
-    const V = prefs.on && findNS(), open = !!V && !!tryq(() => compareOpen(V));
+    const V = isOn() && findNS(), open = !!V && !!tryq(() => compareOpen(V));
+    // Off: a comparison opened meanwhile is the viewer's own, not one to Drop from.
+    if (!V) cmpLast = null;
     if (!open) {
       for (const b of document.querySelectorAll('.vt-cmpbar')) b.remove();
-      for (const f of document.querySelectorAll('[data-vt-cmpbar]')) f.removeAttribute('data-vt-cmpbar');
+      for (const f of document.querySelectorAll('[data-vt-cmpbar]')) unbar(f);
       if (cmpWasOpen && !cmpReopen) cmpDrop = null;
       cmpWasOpen = false;
       return;
@@ -5257,9 +5265,9 @@
       b.classList.toggle('vt-cb-cur', isCur);
       const ag = b.querySelector('.vt-cb-age'); if (ag.textContent !== age) ag.textContent = age;
       b.querySelector('.vt-cb-drop').style.display = isCur || !cmpLast ? 'none' : '';
-      if (!fr.hasAttribute('data-vt-cmpbar')) { fr.setAttribute('data-vt-cmpbar', ''); if (getComputedStyle(fr).position === 'static') fr.style.position = 'relative'; }
+      if (!fr.hasAttribute('data-vt-cmpbar')) { fr.setAttribute('data-vt-cmpbar', ''); if (getComputedStyle(fr).position === 'static') { fr.style.position = 'relative'; fr.setAttribute('data-vt-pos', ''); } }
     }
-    for (const b of document.querySelectorAll('.vt-cmpbar')) if (!live.has(b.parentElement)) { b.parentElement && b.parentElement.removeAttribute('data-vt-cmpbar'); b.remove(); }
+    for (const b of document.querySelectorAll('.vt-cmpbar')) if (!live.has(b.parentElement)) { b.parentElement && unbar(b.parentElement); b.remove(); }
   }
   // The SR/PDF button does nothing for a study with no structured report or
   // PDF, so it looks switched off there. Only the series' type codes are

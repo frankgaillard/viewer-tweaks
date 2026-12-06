@@ -6,5 +6,10 @@ await p.mouse.move(H[0],H[1]);await p.mouse.down();await p.mouse.move(H[0]+10,H[
 const n=()=>p.evaluate(()=>window.__tvms.map(t=>{const r=t.getTileModel().render;return [r.v.x,r.v.y,r.v.z].map(x=>+x.toFixed(3)).join(',')}).join(' / '));
 console.log('rotated',await n());await p.keyboard.press('Alt+Shift+KeyM');await p.waitForTimeout(300);
 console.log('after off',await n(),'svgs',await p.evaluate(()=>document.querySelectorAll('.vt-mpr-svg').length),'bars',await p.evaluate(()=>[...document.querySelectorAll('.Horizontal_LC_IV')].map(e=>getComputedStyle(e).display).join()));
+// off: a double-click in a tile is the viewer's own (the script does not switch views)
+await p.evaluate(()=>{window.__sw=0;window.vendor.app.viewer.Action3d={switchTo3D:()=>{window.__sw++}}});
+const tc=await p.evaluate(()=>{const r=document.querySelector('.TileView_IV').getBoundingClientRect();return [r.left+r.width/2+30,r.top+r.height/2+30]});
+await p.mouse.dblclick(tc[0],tc[1]);await p.waitForTimeout(300);const swOff=await p.evaluate(()=>window.__sw);console.log('double-click while off: script switches',swOff);if(swOff)errs.push('double-click handled while off');
 await p.keyboard.press('Alt+Shift+KeyM');await p.waitForTimeout(300);console.log('back on svgs',await p.evaluate(()=>document.querySelectorAll('.vt-mpr-svg').length));
-console.log('errors',errs);await b.close();})();
+await p.mouse.move(5,5);await p.waitForTimeout(700);await p.mouse.dblclick(tc[0],tc[1]);await p.waitForTimeout(300);const swOn=await p.evaluate(()=>window.__sw);console.log('double-click while on: script switches',swOn);if(!swOn)errs.push('double-click not handled while on');
+console.log('errors',errs);await b.close();if(errs.length)process.exitCode=1;})();

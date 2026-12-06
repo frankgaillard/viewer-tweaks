@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.38.0
+// @version      0.38.1
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -4735,17 +4735,30 @@
     ['cspine', /cervical|\bc[- ]?spine/], ['tspine', /thoracic spine|\bt[- ]?spine|dorsal spine/],
     ['lspine', /lumbar|\bl[- ]?spine|lumbosacral|sacrum|sacral|coccyx/], ['spine', /\bspine\b|spinal|whole spine/],
     ['shoulder', /shoulder|rotator|glenohum|acromio|scapul|clavic/], ['arm', /humer|upper arm/],
-    ['elbow', /elbow/], ['forearm', /forearm|radius|ulna/], ['hand', /wrist|hand|finger|thumb|scaphoid|carp/],
+    ['elbow', /elbow/], ['forearm', /forearm|radius|ulna/], ['hand', /wrist|\\bhands?\\b|finger|\\bthumb\\b|scaphoid|\\bcarp/],
     ['hip', /\bhips?\b|pelvi|sacroiliac|\bsij|groin|acetab/], ['thigh', /femur|femoral shaft|thigh/],
-    ['knee', /knee|patell|menisc/], ['leg', /tibia|fibula|calf|lower leg/], ['foot', /ankle|foot|feet|\btoe|achilles|calcan|tars/],
+    ['knee', /knee|patell|menisc/], ['leg', /tibia|fibula|calf|lower leg/], ['foot', /ankle|foot|feet|\btoe|achilles|calcan|\btars/],
     ['chest', /chest|\bthorax\b|lung|cardiac|heart|mediast/], ['breast', /breast|mammo/],
-    ['abdo', /abdo|liver|hepat|pancrea|mrcp|biliar|kidney|renal|adrenal|spleen|bowel|entero|gastr/],
+    ['abdo', /abdo|\\bliver\\b|hepat|pancrea|mrcp|biliar|kidney|renal|adrenal|spleen|bowel|entero|gastr/],
     ['pelvis', /pelvi|\buter(us|ine)|ovar|prostat|rect(al|um)|perianal|(?<!gall)bladder|perine/]
   ];
-  function regionOf(st) {
-    const pr = st && st.procedure;
+  // (only text that reads like a description: no ids, codes or statuses)
+  const DESC_KEY = /desc|name|text|meaning|display|label|proc|exam/i, SKIP_KEY = /id$|uid|code|system|ur[il]|status|modality|lang/i;
+  function regionText(st) {
     let t = '';
-    if (pr && typeof pr === 'object') for (const k of Object.keys(pr)) { const v = pr[k]; if (typeof v === 'string') t += ' ' + v; }
+    const add = (v, d) => {
+      if (typeof v === 'string') { if (v.length < 300) t += ' ' + v; }
+      else if (v && typeof v === 'object' && d < 3 && !(v instanceof Node))
+        for (const k of Object.keys(v).slice(0, 40)) tryq(() => { if (SKIP_KEY.test(k)) return; const x = v[k]; if (typeof x !== 'string' || DESC_KEY.test(k) || d === 0) add(x, d + 1); });
+    };
+    tryq(() => {
+      add(st.procedure, 0);
+      for (const k of Object.keys(st)) if (/desc|proc/i.test(k) && k !== 'procedure' && typeof st[k] === 'string') add(st[k], 0);
+    });
+    return t;
+  }
+  function regionOf(st) {
+    let t = st ? regionText(st) : '';
     t = t.toLowerCase().replace(/(femoral|humeral|radial|fibular) (head|neck)/g, '$1').replace(/renal pelvi\w*|pelvicalyc\w*/g, 'renal');
     const reg = new Set();
     for (const [n, rx] of REGIONS) if (rx.test(t)) reg.add(n);
@@ -4759,6 +4772,34 @@
     for (const x of a.reg) for (const y of b.reg) if (x === y || (spine(x) && spine(y) && (x === 'spine' || y === 'spine'))) fit = true;
     if (!fit) return false;
     return !(a.side && b.side && a.side !== 'both' && b.side !== 'both' && a.side !== b.side);
+  }
+  // When a study was done (read in memory only): only earlier studies are
+  // compared with the current one.
+  // { t, day } or null. Only plain shapes are read (a Date, a time number,
+  // YYYYMMDD or ISO); anything else, or before 1990, counts as unknown.
+  function stWhen(st) {
+    if (!st) return null;
+    for (const v of [tryq(() => st.dateTime), tryq(() => st.studyDate)]) {
+      let d = null, day = false;
+      if (v instanceof Date) d = new Date(+v);
+      else if (typeof v === 'number') d = new Date(v);
+      else if (typeof v === 'string') {
+        const m = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(v.trim());
+        if (m) { d = new Date(+m[1], m[2] - 1, +m[3]); day = true; }
+        else if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(v.trim())) d = new Date(v.trim().replace(' ', 'T'));
+      }
+      if (d && !isNaN(d) && d.getFullYear() >= 1990) return { t: +d, day };
+    }
+    return null;
+  }
+  function stTime(st) { const w = stWhen(st); return w ? w.t : NaN; }
+  // Later than the current study: by more than a minute, or on a later day
+  // when either has a date only.
+  function isLater(st, cur) {
+    const a = stWhen(st), b = stWhen(cur);
+    if (!a || !b) return false;
+    if (a.day || b.day) { const da = new Date(a.t), db = new Date(b.t); return new Date(da.getFullYear(), da.getMonth(), da.getDate()) > new Date(db.getFullYear(), db.getMonth(), db.getDate()); }
+    return a.t - b.t > 60000;
   }
   // The last compare asked for (its full list), and the priors dropped from
   // it, so a dropped prior's place can go to the next best one.
@@ -4791,17 +4832,17 @@
           const hasPick = m.studyIds.some(same), seen = new Set();
           if (!cmpDrop || cmpDrop.series !== m.seriesId) cmpDrop = { series: m.seriesId, keys: new Set() };
           cmpLast = Object.assign({}, m, { studyIds: m.studyIds.slice() });
-          const pr = regionOf(cmpStudy(V, pick));
+          const pst = cmpStudy(V, pick), pr = regionOf(pst);
           const keep = m.studyIds.filter((id, i) => {
             if (!id) return false;
             const uid = id.studyInstanceId;
             // (the picked series' own study wins over another copy of it)
             if (hasPick && uid && uid === pick.studyInstanceId && !same(id)) return false;
             if (uid) { if (seen.has(uid)) return false; seen.add(uid); }
-            if (i === 0 || same(id)) return true;
+            if (i === 0 || same(id) || tryq(() => V.StudyIdentifier.isMatching(V.StudyContext.currentStudyId, id))) return true;
             if (cmpDrop.keys.has(cmpKey(id))) return false;
             const st = cmpStudy(V, id);
-            return !st || regionsFit(pr, regionOf(st));
+            return !st || (regionsFit(pr, regionOf(st)) && !isLater(st, pst));
           });
           if (keep.length < 2) {
             cmpBlocked = true;
@@ -4906,21 +4947,23 @@
           const pst = (SC.currentStudy && SI.isMatching(SC.currentStudy.studyId, m.studyId)) ? SC.currentStudy : tryq(() => SC.getStudy(m.studyId));
           const ref = pst && Array.isArray(pst.series) && pst.series.find((x) => x && x.uuid === m.seriesId);
           if (ref && !ref.isMammo) {
-            const flat = String(desc).replace(/\s/g, '').toLowerCase(), cur = SC.currentStudyId;
+            const flat = String(desc).replace(/\s/g, '').toLowerCase(), cur = SC.currentStudyId, pr = regionOf(pst);
             had = Object.prototype.hasOwnProperty.call(svc, 'loadStudy'); orig = svc.loadStudy;
             const wrapped = function (params, cb) {
               const wrap = function (study) {
                 const back = [];
                 try {
                   if (study && Array.isArray(study.series) && !tryq(() => SI.isMatching(cur, study.studyId))) {
-                    const k = cmpPick(ref, study.series);
+                    // (another region or side, or a later study: no series of it matches)
+                    const skip = !regionsFit(pr, regionOf(study)) || isLater(study, pst);
+                    const k = skip ? -1 : cmpPick(ref, study.series);
                     study.series.forEach((sr, i) => {
                       if (!sr || sr.isMammo) return;
                       const d = Object.getOwnPropertyDescriptor(sr, 'dispName');
                       if (!d || !('value' in d) || !d.writable || typeof d.value !== 'string') return;
                       const same = d.value.replace(/\s/g, '').toLowerCase() === flat;
                       if (i === k && !same) { back.push([sr, d.value]); sr.dispName = desc; }
-                      else if (i !== k && same && k >= 0) { back.push([sr, d.value]); sr.dispName = d.value + ' •'; }
+                      else if (i !== k && same && (k >= 0 || skip)) { back.push([sr, d.value]); sr.dispName = d.value + ' •'; }
                     });
                   }
                 } catch (e) { /* leave the names */ }
@@ -5010,7 +5053,9 @@
       border-bottom: 1px solid ${C.line}; font: 500 12px/1 ${SANS}; color: ${C.text}; user-select: none; pointer-events: auto; }
     .vt-cmpbar .vt-cb-dot { width: 7px; height: 7px; border-radius: 50%; background: ${C.muted}; flex: none; }
     .vt-cmpbar.vt-cb-cur .vt-cb-dot { background: ${C.accent}; box-shadow: 0 0 0 3px ${C.accentSoft}; }
-    .vt-cmpbar .vt-cb-age { font-weight: 600; color: ${C.bright}; white-space: nowrap; }
+    .vt-cmpbar .vt-cb-mid { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; pointer-events: none; }
+    .vt-cmpbar .vt-cb-mid { max-width: calc(100% - 230px); }
+    .vt-cmpbar .vt-cb-age { font-weight: 600; color: ${C.bright}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .vt-cmpbar .vt-cb-gap { flex: 1; }
     .vt-cmpbar button { all: unset; cursor: pointer; padding: 4px 9px; border-radius: 6px; color: ${C.soft}; font: 500 11.5px/1 ${SANS}; }
     .vt-cmpbar button:hover { background: ${C.hover}; color: ${C.bright}; }
@@ -5019,7 +5064,7 @@
     [data-vt-cmpbar] .vt-four { top: 40px; }
   `);
   function cmpAge(cur, st) {
-    const a = new Date(cur && cur.dateTime), b = new Date(st && st.dateTime);
+    const a = new Date(stTime(cur)), b = new Date(stTime(st));
     if (isNaN(a) || isNaN(b)) return 'Prior';
     const d = (a - b) / 86400000, n = Math.abs(d), way = d >= 0 ? ' before' : ' after';
     if (n < 1) return 'Same day';
@@ -5100,7 +5145,7 @@
       if (!b) {
         b = document.createElement('div');
         b.className = 'vt-cmpbar';
-        b.innerHTML = '<span class="vt-cb-dot"></span><span class="vt-cb-age"></span><span class="vt-cb-gap"></span>' +
+        b.innerHTML = '<span class="vt-cb-mid"><span class="vt-cb-dot"></span><span class="vt-cb-age"></span></span><span class="vt-cb-gap"></span>' +
           '<button class="vt-cb-drop" title="Drop this prior; the next best one takes its place">Drop</button>' +
           '<button class="vt-cb-close" title="Close the comparison (Alt+G)">Close</button>';
         for (const ev of ['pointerdown', 'mousedown', 'mouseup', 'pointerup', 'pointermove', 'mousemove', 'touchstart', 'touchend', 'auxclick', 'dblclick', 'wheel', 'contextmenu']) b.addEventListener(ev, (e) => { e.stopPropagation(); if (!/contextmenu|wheel|move|touch/.test(ev)) e.preventDefault(); });

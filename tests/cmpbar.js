@@ -1,5 +1,5 @@
 // Compare: priors from another body region (or the other side) are left
-// out; while a comparison is open each view has a bar with how long before
+// out, and so are later studies; while a comparison is open each view has a bar with how long before
 // the current study it was, Drop (the next prior takes its place) and Close.
 // Made-up studies only.
 const {chromium}=require('playwright');const fs=require('fs');const path=require('path');
@@ -10,7 +10,8 @@ await p.evaluate(()=>{
   const id=(u)=>({studyInstanceId:u,dataSource:'P'}),isM=(a,b)=>!!a&&!!b&&a.studyInstanceId===b.studyInstanceId;
   const st=(u,dt,desc)=>({studyId:id(u),dateTime:dt,procedure:{code:'X1',description:desc}});
   const cur=st('CUR','2026-01-01T10:00:00','MRI Head Skull Base or Orbit');
-  const hist=[cur,st('A','2025-10-01T10:00:00','MRI Shoulder Right'),st('B','2024-07-01T10:00:00','MRI Brain'),st('C','2023-07-01T10:00:00','MRI Head and Neck'),
+  const A=st('A','2025-10-01T10:00:00','');A.procedure={code:'X2',detail:{meaning:'MRI Shoulder Right'}};
+  const hist=[cur,st('F','2026-06-01T10:00:00','MRI Brain'),A,st('B','2024-07-01T10:00:00','MRI Brain'),st('C','2023-07-01T10:00:00','MRI Head and Neck'),
     st('D','2022-01-01T10:00:00','MRI Skull Base'),st('E','2021-01-01T10:00:00','MRI Knee Left')];
   window.__step={generated:false,name:'Step 1'};window.__opened=[];let tiles=[];
   const SC={currentStudy:cur,currentStudyId:cur.studyId,sameViewComparisons:[],getStudy:(x)=>hist.find(h=>isM(h.studyId,x))};
@@ -37,6 +38,8 @@ let bs=await bars();console.log('bars',JSON.stringify(bs));
 if(JSON.stringify(bs)!==JSON.stringify(['Current study','1.5 years before [Drop]','2.5 years before [Drop]','4 years before [Drop]']))fails.push('bars '+JSON.stringify(bs));
 const moved=await p.evaluate(()=>{const f=document.querySelector('#FrameView1_IV_Tile0'),t=f.querySelector('.TLRegion_TO_IV'),bar=f.querySelector('.vt-cmpbar');return t.getBoundingClientRect().top>=bar.getBoundingClientRect().bottom});
 if(!moved)fails.push('overlay text not below the bar');
+const mid=await p.evaluate(()=>{const b=document.querySelector('#FrameView1_IV_Tile0 .vt-cmpbar'),a=b.querySelector('.vt-cb-age').getBoundingClientRect(),r=b.getBoundingClientRect();return Math.abs((a.left+a.right)/2-(r.left+r.right)/2)<20});
+if(!mid)fails.push('age not centred');
 await p.click('#FrameView1_IV_Tile0 .vt-cb-drop');await p.waitForTimeout(1500);
 o=await p.evaluate(()=>window.__opened);console.log('after drop',o);if(o[1]!=='CD')fails.push('after drop '+o[1]);
 bs=await bars();console.log('bars',JSON.stringify(bs));if(bs.length!==3)fails.push('bars after drop '+bs.length);

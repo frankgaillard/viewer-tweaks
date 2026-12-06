@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.36.2
+// @version      0.37.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -4756,6 +4756,128 @@
     };
     return true;
   }
+  // Which series in each prior goes with the picked one. The viewer only
+  // takes a prior series whose name is the same as the picked series' name
+  // (ignoring spaces and case), so "T1 sag MPRAGE" misses "T1 sagittal
+  // MPRAGE2" and most priors drop out. Instead each prior series is scored:
+  // same modality and plane (from its slice direction), the same kind of
+  // sequence, pre or post contrast and fat suppression read from the name,
+  // the words in common, then the closest slice spacing. While the viewer
+  // looks through a prior, the best one briefly carries the picked name
+  // (and any other series with that name a marked one), and the real names
+  // are put back before the viewer goes on, so nothing shown is renamed.
+  // Series names are only compared here: never kept, shown or logged.
+  const cmpNorm = (d) => ' ' + String(d || '').toLowerCase()
+    .replace(/\b(pre|non|no|without|w\s*\/\s*o|wo)[\s-]*(contrast|gad\w*|gd)\b/g, ' pre ')
+    .replace(/\+\s*c\b|\bc\s*\+|\bgad\w*|\bgd\b|\b(with|w\s*\/)\s*contrast\b|\bpost\b/g, ' post ')
+    .replace(/[^a-z0-9*]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  const cmpFeat = (d) => {
+    const n = cmpNorm(d), c = n.replace(/ /g, ''), has = (r) => r.test(n) || r.test(c);
+    let w = '';
+    if (has(/flair|darkfluid|tirm/)) w = 'flair';
+    else if (has(/stir/)) w = 'stir';
+    else if (has(/\badc\b|apparent|diffusion coeff/)) w = 'adc';
+    else if (has(/dwi|diff|trace|\bb\d{3,4}\b/)) w = 'dwi';
+    else if (has(/swi|swan|susc|venobold/)) w = 'swi';
+    else if (has(/\btof\b|mra\b|angio/)) w = 'tof';
+    else if (has(/perf|\bdsc\b|\basl\b|\bdce\b/)) w = 'perf';
+    else if (has(/t2\*|t2star|hemo|medic|merge/)) w = 't2s';
+    else if (has(/mprage|bravo|spgr|vibe|lava|thrive|\btfe\b|fspgr|t1/)) w = 't1';
+    else if (/\bgre\b/.test(n) && !/t2/.test(c)) w = 't2s';
+    else if (has(/t2|haste|ssfse|space|cube|vista/)) w = 't2';
+    else if (has(/\bpd\b|proton/)) w = 'pd';
+    const words = new Set(n.trim().split(' ').map((x) => x.replace(/\d+$/, '')).filter((x) => x.length > 1 &&
+      !/^(sag|sagittal|ax|axial|tra|trans|transverse|cor|coronal|obl|oblique|mpr|reformat|se|tse|fse)$/.test(x)));
+    return { w, post: has(/\bpost\b/), fs: has(/\bfs\b|fatsat|fat sat|spair|spir|\bfst\b|water/), d3: has(/3d|mprage|cube|space|vista|bravo|vibe/),
+      loc: has(/\bloc\b|locali|scout|survey|plan\b|\bpos\b/), words };
+  };
+  const cmpPlane = (sr) => {
+    const im = sr.images && sr.images[0];
+    const r = [sr.rdcX, sr.rdcY, sr.rdcZ], c = [sr.cdcX, sr.cdcY, sr.cdcZ];
+    let a = r.every(Number.isFinite) && c.every(Number.isFinite) ? [r, c] : null;
+    if (!a && im) { const r2 = [im.rowCosX, im.rowCosY, im.rowCosZ], c2 = [im.colCosX, im.colCosY, im.colCosZ]; if (r2.every(Number.isFinite) && c2.every(Number.isFinite)) a = [r2, c2]; }
+    if (!a) return '';
+    const [u, v] = a, nx = Math.abs(u[1] * v[2] - u[2] * v[1]), ny = Math.abs(u[2] * v[0] - u[0] * v[2]), nz = Math.abs(u[0] * v[1] - u[1] * v[0]);
+    if (!(nx + ny + nz)) return '';
+    return nx >= ny && nx >= nz ? 'sag' : ny >= nz ? 'cor' : 'ax';
+  };
+  const cmpSpacing = (sr) => { const x = Number(Array.isArray(sr.imgSpacing) ? sr.imgSpacing[2] : sr.imgSpacing); return Number.isFinite(x) && x > 0 ? x : null; };
+  const cmpName = (sr) => (typeof sr.dispName === 'string' ? sr.dispName : '');
+  function cmpScore(ref, sr) {
+    if (!sr || sr.isMammo || sr.isDynamic || !sr.images || !sr.images.length) return null;
+    if (ref.mod && sr.modality && String(sr.modality).toUpperCase() !== ref.mod) return null;
+    const f = cmpFeat(cmpName(sr)), pl = cmpPlane(sr);
+    if (sr.images[0] && sr.images[0].localizer) f.loc = true;
+    if (f.loc !== (ref.f.loc || ref.loc)) return null;
+    if (ref.pl && pl && ref.pl !== pl) return null;
+    if (ref.f.w && f.w && ref.f.w !== f.w) return null;
+    if (ref.f.post !== f.post) return null;
+    let sc = 0;
+    if (ref.f.w && ref.f.w === f.w) sc += 5; else if (ref.f.w || f.w) sc -= 3;
+    if (!ref.pl || !pl) sc -= 1;
+    if (ref.f.fs !== f.fs) sc -= 1.5;
+    if (ref.f.d3 !== f.d3) sc -= 1;
+    let both = 0; for (const x of f.words) if (ref.f.words.has(x)) both++;
+    const all = new Set([...f.words, ...ref.f.words]).size;
+    sc += all ? 4 * both / all : 0;
+    if (cmpNorm(cmpName(sr)).replace(/ /g, '') === ref.flat) sc += 3;
+    const sp = cmpSpacing(sr);
+    if (ref.sp && sp) sc -= Math.min(Math.abs(ref.sp - sp), 5) * 0.2;
+    return sc >= 2 ? sc : null;
+  }
+  const cmpPick = (ref, series) => {
+    const R = { loc: !!(ref.images && ref.images[0] && ref.images[0].localizer), mod: String(ref.modality || '').toUpperCase(), pl: cmpPlane(ref), f: cmpFeat(cmpName(ref)), flat: cmpNorm(cmpName(ref)).replace(/ /g, ''), sp: cmpSpacing(ref) };
+    let best = -1, bs = -Infinity;
+    series.forEach((sr, k) => { const s2 = tryq(() => cmpScore(R, sr)); if (s2 !== null && s2 !== undefined && s2 > bs) { bs = s2; best = k; } });
+    return best;
+  };
+  function patchCompareMatch() {
+    const V = findNS(), C = V && V.LayoutController, P = C && C.prototype, SS = V && V.StudyService;
+    if (!P || typeof P.compareSimilarSeries !== 'function' || !SS) return false;
+    if (P.__vtMatch) return true;
+    P.__vtMatch = true;
+    const f = P.compareSimilarSeries;
+    P.compareSimilarSeries = function (m) {
+      let svc = null, had = false, orig = null;
+      try {
+        const desc = m && m.description, SI = V.StudyIdentifier, SC = V.StudyContext;
+        svc = SS.instance;
+        if (prefs.on && desc && !m.mgLayoutStepId && svc && typeof svc.loadStudy === 'function' && SI && SC) {
+          const pst = (SC.currentStudy && SI.isMatching(SC.currentStudy.studyId, m.studyId)) ? SC.currentStudy : tryq(() => SC.getStudy(m.studyId));
+          const ref = pst && Array.isArray(pst.series) && pst.series.find((x) => x && x.uuid === m.seriesId);
+          if (ref && !ref.isMammo) {
+            const flat = String(desc).replace(/\s/g, '').toLowerCase(), cur = SC.currentStudyId;
+            had = Object.prototype.hasOwnProperty.call(svc, 'loadStudy'); orig = svc.loadStudy;
+            const wrapped = function (params, cb) {
+              const wrap = function (study) {
+                const back = [];
+                try {
+                  if (study && Array.isArray(study.series) && !tryq(() => SI.isMatching(cur, study.studyId))) {
+                    const k = cmpPick(ref, study.series);
+                    study.series.forEach((sr, i) => {
+                      if (!sr || sr.isMammo) return;
+                      const d = Object.getOwnPropertyDescriptor(sr, 'dispName');
+                      if (!d || !('value' in d) || !d.writable || typeof d.value !== 'string') return;
+                      const same = d.value.replace(/\s/g, '').toLowerCase() === flat;
+                      if (i === k && !same) { back.push([sr, d.value]); sr.dispName = desc; }
+                      else if (i !== k && same && k >= 0) { back.push([sr, d.value]); sr.dispName = d.value + ' •'; }
+                    });
+                  }
+                } catch (e) { /* leave the names */ }
+                try { return cb.apply(this, arguments); } finally { for (const [sr, v] of back) tryq(() => { sr.dispName = v; }); }
+              };
+              return orig.call(this, params, typeof cb === 'function' ? wrap : cb);
+            };
+            try { svc.loadStudy = wrapped; } catch (e) { orig = null; }
+          }
+        }
+      } catch (e) { /* leave the viewer's matching */ }
+      try { return f.apply(this, arguments); }
+      finally { if (orig) tryq(() => { if (had) svc.loadStudy = orig; else delete svc.loadStudy; }); }
+    };
+    return true;
+  }
+  let matchDone = false;
   let cmpDone = false;
   // The view-type icon by each view's flag (one slice or a slab: the slab
   // bar says that now) gives way to a Compare button, the same as Alt+G
@@ -4854,7 +4976,7 @@
       if (h > 40 && h < 400 && Math.abs(h - b.height) >= 1) { bx.style.setProperty('height', h + 'px', 'important'); bx.dataset.vtFit = '1'; }
     }
   };
-  setInterval(() => { placeSkinBtn(); alignSkinBtn(); studyBoxFit(); srIcon(); if (!cmpDone) cmpDone = !!patchCompare(); compareIcons(); }, 1000);
+  setInterval(() => { placeSkinBtn(); alignSkinBtn(); studyBoxFit(); srIcon(); if (!cmpDone) cmpDone = !!patchCompare(); if (!matchDone) matchDone = !!patchCompareMatch(); compareIcons(); }, 1000);
   setInterval(reportPage, 100);
   window.addEventListener('keydown', (e) => {
     if (!(e.altKey && e.shiftKey && e.code === 'KeyL') || e.repeat) return;

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.37.0
+// @version      0.38.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -4725,6 +4725,56 @@
   // Each study is now offered once (the picked series' own copy wins; the
   // first entry, this study, otherwise stays). Only the studies'
   // identifiers are looked at.
+  // Body region and side of a study, from its procedure text (read in
+  // memory only, never kept or shown). Brain matches head or skull base but
+  // not shoulder; a left knee does not match a right knee. A study with no
+  // region found is kept.
+  const REGIONS = [
+    ['head', /brain|\bhead\b|skull|\bcrani(al|um|otomy)|orbit|pituit|sella|\biam\b|auditory|cerebell|\bface\b|facial|paranasal|\bsinuses\b|nasophar|\btmj\b|temporal bone|\bneuro(?!foram|graph)|stroke|epilep/],
+    ['neck', /neck|thyroid|laryn|parotid|salivary|brachial plexus|pharyn/],
+    ['cspine', /cervical|\bc[- ]?spine/], ['tspine', /thoracic spine|\bt[- ]?spine|dorsal spine/],
+    ['lspine', /lumbar|\bl[- ]?spine|lumbosacral|sacrum|sacral|coccyx/], ['spine', /\bspine\b|spinal|whole spine/],
+    ['shoulder', /shoulder|rotator|glenohum|acromio|scapul|clavic/], ['arm', /humer|upper arm/],
+    ['elbow', /elbow/], ['forearm', /forearm|radius|ulna/], ['hand', /wrist|hand|finger|thumb|scaphoid|carp/],
+    ['hip', /\bhips?\b|pelvi|sacroiliac|\bsij|groin|acetab/], ['thigh', /femur|femoral shaft|thigh/],
+    ['knee', /knee|patell|menisc/], ['leg', /tibia|fibula|calf|lower leg/], ['foot', /ankle|foot|feet|\btoe|achilles|calcan|tars/],
+    ['chest', /chest|\bthorax\b|lung|cardiac|heart|mediast/], ['breast', /breast|mammo/],
+    ['abdo', /abdo|liver|hepat|pancrea|mrcp|biliar|kidney|renal|adrenal|spleen|bowel|entero|gastr/],
+    ['pelvis', /pelvi|\buter(us|ine)|ovar|prostat|rect(al|um)|perianal|(?<!gall)bladder|perine/]
+  ];
+  function regionOf(st) {
+    const pr = st && st.procedure;
+    let t = '';
+    if (pr && typeof pr === 'object') for (const k of Object.keys(pr)) { const v = pr[k]; if (typeof v === 'string') t += ' ' + v; }
+    t = t.toLowerCase().replace(/(femoral|humeral|radial|fibular) (head|neck)/g, '$1').replace(/renal pelvi\w*|pelvicalyc\w*/g, 'renal');
+    const reg = new Set();
+    for (const [n, rx] of REGIONS) if (rx.test(t)) reg.add(n);
+    const L = /\b(left|lt)\b/.test(t), R = /\b(right|rt)\b/.test(t), B = /\b(bilat\w*|both)\b/.test(t);
+    return { reg, side: B || (L && R) ? 'both' : L ? 'L' : R ? 'R' : '' };
+  }
+  function regionsFit(a, b) {
+    if (!a.reg.size || !b.reg.size) return true;
+    let fit = false;
+    const spine = (x) => x === 'spine' || x === 'cspine' || x === 'tspine' || x === 'lspine';
+    for (const x of a.reg) for (const y of b.reg) if (x === y || (spine(x) && spine(y) && (x === 'spine' || y === 'spine'))) fit = true;
+    if (!fit) return false;
+    return !(a.side && b.side && a.side !== 'both' && b.side !== 'both' && a.side !== b.side);
+  }
+  // The last compare asked for (its full list), and the priors dropped from
+  // it, so a dropped prior's place can go to the next best one.
+  let cmpLast = null, cmpDrop = null, cmpPass = false, cmpReopen = false, cmpGen = 0, cmpBlocked = false;
+  const cmpKey = (id) => id ? (id.studyInstanceId || '') + '|' + String(id.dataSource || '').toLowerCase() : '';
+  function cmpStudy(V, id) {
+    const SC = V.StudyContext, SI = V.StudyIdentifier;
+    if (!id || !SC || !SI) return null;
+    if (SC.currentStudy && tryq(() => SI.isMatching(SC.currentStudy.studyId, id))) return SC.currentStudy;
+    const sv = tryq(() => SC.sameViewComparisons);
+    const a = Array.isArray(sv) && sv.find((x) => x && tryq(() => SI.isMatching(x.studyId, id)));
+    if (a) return a;
+    const H = V.StudyService && V.StudyService.patientHistoryMap;
+    if (H) for (const k of Object.keys(H)) { const h = Array.isArray(H[k]) && H[k].find((x) => x && tryq(() => SI.isMatching(x.studyId, id))); if (h) return h; }
+    return tryq(() => SC.getStudy(id)) || null;
+  }
   function patchCompare() {
     const V = findNS(), M = V && V.MainViewModel, P = M && M.prototype, E = V && V.ExtOperation;
     if (!P || typeof P.notifyContainer !== 'function' || !E || E.SameSeriesComparisons === undefined) return false;
@@ -4733,19 +4783,29 @@
     const f = P.notifyContainer;
     P.notifyContainer = function (m) {
       try {
-        if (prefs.on && m && m.operation === E.SameSeriesComparisons && (m.mgLayoutStepId === undefined || m.mgLayoutStepId === null) && Array.isArray(m.studyIds) && m.studyIds.length > 1 && m.studyId) {
+        const fresh = prefs.on && !cmpPass && m && m.operation === E.SameSeriesComparisons && !tryq(() => compareOpen(V));
+        if (fresh) { cmpLast = null; cmpBlocked = false; }
+        if (fresh && (m.mgLayoutStepId === undefined || m.mgLayoutStepId === null) && Array.isArray(m.studyIds) && m.studyIds.length > 1 && m.studyId) {
           const low = (x) => (x ? String(x).toLowerCase() : ''), pick = m.studyId, ds = low(pick.dataSource);
           const same = (id) => id && id.studyInstanceId === pick.studyInstanceId && low(id.dataSource) === ds;
           const hasPick = m.studyIds.some(same), seen = new Set();
+          if (!cmpDrop || cmpDrop.series !== m.seriesId) cmpDrop = { series: m.seriesId, keys: new Set() };
+          cmpLast = Object.assign({}, m, { studyIds: m.studyIds.slice() });
+          const pr = regionOf(cmpStudy(V, pick));
           const keep = m.studyIds.filter((id, i) => {
             if (!id) return false;
             const uid = id.studyInstanceId;
             // (the picked series' own study wins over another copy of it)
             if (hasPick && uid && uid === pick.studyInstanceId && !same(id)) return false;
             if (uid) { if (seen.has(uid)) return false; seen.add(uid); }
-            return true;
+            if (i === 0 || same(id)) return true;
+            if (cmpDrop.keys.has(cmpKey(id))) return false;
+            const st = cmpStudy(V, id);
+            return !st || regionsFit(pr, regionOf(st));
           });
           if (keep.length < 2) {
+            cmpBlocked = true;
+            if (cmpReopen) return undefined;
             toast('No other study to compare with.', { getBoundingClientRect: () => ({ bottom: 56, right: window.innerWidth / 2 + 170 }) });
             return undefined;
           }
@@ -4923,7 +4983,7 @@
     // (that view in focus first, as a click on it would)
     tryq(() => V.MainViewModel.getInstance().focusTile(t, true));
     tryq(() => h.executeActionByType(A.CompareSimilarSeries, (V.ViewType && V.ViewType.Viewer) ?? 0, '', null, t));
-    for (const ms of [300, 1200]) setTimeout(compareIcons, ms);
+    for (const ms of [300, 1200]) { setTimeout(compareIcons, ms); setTimeout(cmpBars, ms); }
   }
   function compareIcons() {
     const V = prefs.on && findNS(), on = !!V, open = on && !!tryq(() => compareOpen(V));
@@ -4939,6 +4999,126 @@
       b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); compareFrom(b); });
       v.insertBefore(b, v.firstChild);
     }
+  }
+  // A bar across the top of each view while a comparison is open: how long
+  // before the current study each one was (the dates are read in memory
+  // only), Drop (that prior goes and the next best one takes its place) and
+  // Close (the whole comparison).
+  addStyle(`
+    .vt-cmpbar { position: absolute; top: 0; left: 0; right: 0; height: 26px; z-index: 2147483001; display: flex; align-items: center; gap: 8px;
+      padding: 0 6px 0 10px; box-sizing: border-box; background: linear-gradient(rgba(13, 18, 25, 0.96), rgba(13, 18, 25, 0.88));
+      border-bottom: 1px solid ${C.line}; font: 500 12px/1 ${SANS}; color: ${C.text}; user-select: none; pointer-events: auto; }
+    .vt-cmpbar .vt-cb-dot { width: 7px; height: 7px; border-radius: 50%; background: ${C.muted}; flex: none; }
+    .vt-cmpbar.vt-cb-cur .vt-cb-dot { background: ${C.accent}; box-shadow: 0 0 0 3px ${C.accentSoft}; }
+    .vt-cmpbar .vt-cb-age { font-weight: 600; color: ${C.bright}; white-space: nowrap; }
+    .vt-cmpbar .vt-cb-gap { flex: 1; }
+    .vt-cmpbar button { all: unset; cursor: pointer; padding: 4px 9px; border-radius: 6px; color: ${C.soft}; font: 500 11.5px/1 ${SANS}; }
+    .vt-cmpbar button:hover { background: ${C.hover}; color: ${C.bright}; }
+    .vt-cmpbar button.vt-cb-close { color: ${C.dim}; }
+    [data-vt-cmpbar] .TLRegion_TO_IV, [data-vt-cmpbar] .TRRegion_TO_IV, [data-vt-cmpbar] .TCRegion_TO_IV { margin-top: 28px !important; }
+    [data-vt-cmpbar] .vt-four { top: 40px; }
+  `);
+  function cmpAge(cur, st) {
+    const a = new Date(cur && cur.dateTime), b = new Date(st && st.dateTime);
+    if (isNaN(a) || isNaN(b)) return 'Prior';
+    const d = (a - b) / 86400000, n = Math.abs(d), way = d >= 0 ? ' before' : ' after';
+    if (n < 1) return 'Same day';
+    if (n < 45) { const x = Math.round(n); return x + (x === 1 ? ' day' : ' days') + way; }
+    if (n < 350) { const x = Math.round(n / 30.44); return x + (x === 1 ? ' month' : ' months') + way; }
+    const y = n / 365.25, x = y < 10 ? Math.round(y * 2) / 2 : Math.round(y);
+    return x + (x === 1 ? ' year' : ' years') + way;
+  }
+  function cmpSend(V, m, pass) {
+    const mvm = tryq(() => V.MainViewModel.getInstance());
+    if (!mvm || !m) return;
+    cmpPass = !!pass;
+    try { mvm.notifyContainer(Object.assign({}, m, { studyIds: m.studyIds.slice() })); } catch (e) { /* the viewer said no */ }
+    cmpPass = false;
+  }
+  function cmpClose(V) {
+    if (cmpReopen || !tryq(() => compareOpen(V))) return;
+    cmpDrop = null; cmpReopen = false; cmpGen++;
+    if (cmpLast) cmpSend(V, cmpLast, true);
+    for (const ms of [300, 1200]) setTimeout(cmpBars, ms);
+  }
+  function cmpDropOne(V, id) {
+    if (!cmpLast || !id || cmpReopen) return;
+    if (!cmpDrop || cmpDrop.series !== cmpLast.seriesId) cmpDrop = { series: cmpLast.seriesId, keys: new Set() };
+    cmpDrop.keys.add(cmpKey(id));
+    cmpReopen = true;
+    const keepDrop = cmpDrop, last = cmpLast, gen = ++cmpGen;
+    cmpSend(V, last, true);
+    setTimeout(cmpBars, 300);
+    const t0 = Date.now();
+    const fail = () => { cmpReopen = false; cmpDrop = null; cmpBars(); };
+    let tries = 0;
+    const again = () => {
+      if (gen !== cmpGen) return;
+      const H = V.LayoutHelper || {};
+      if (!compareOpen(V) && H.viewerReady !== false && !H.isComparisonInProgress && !H.isSameSeriesComparisonInProgress) {
+        cmpDrop = keepDrop; cmpSend(V, last, false); tries++;
+        if (cmpBlocked) { fail(); toast('No other study to compare with.', { getBoundingClientRect: () => ({ bottom: 56, right: window.innerWidth / 2 + 170 }) }); return; }
+        const t1 = Date.now();
+        const check = () => {
+          if (gen !== cmpGen) return;
+          const H2 = V.LayoutHelper || {};
+          if (compareOpen(V)) { cmpReopen = false; cmpBars(); return; }
+          if (Date.now() - t1 < 2500) { setTimeout(check, 150); return; }
+          if (H2.isComparisonInProgress || H2.isSameSeriesComparisonInProgress) setTimeout(() => { if (gen === cmpGen) { cmpReopen = false; cmpBars(); } }, 3000);
+          else if (tries < 3) again();
+          else fail();
+        };
+        setTimeout(check, 150);
+        return;
+      }
+      if (Date.now() - t0 > 8000) { fail(); return; }
+      setTimeout(again, 120);
+    };
+    setTimeout(again, 200);
+  }
+  let cmpWasOpen = false;
+  function cmpBars() {
+    const V = prefs.on && findNS(), open = !!V && !!tryq(() => compareOpen(V));
+    if (!open) {
+      for (const b of document.querySelectorAll('.vt-cmpbar')) b.remove();
+      for (const f of document.querySelectorAll('[data-vt-cmpbar]')) f.removeAttribute('data-vt-cmpbar');
+      if (cmpWasOpen && !cmpReopen) cmpDrop = null;
+      cmpWasOpen = false;
+      return;
+    }
+    cmpWasOpen = true;
+    const mvm = tryq(() => V.MainViewModel.getInstance()), SC = V.StudyContext, SI = V.StudyIdentifier, cur = SC && SC.currentStudy;
+    const live = new Set();
+    for (const k of tryq(() => mvm.getFrameVMKeys()) || []) for (const t of tryq(() => mvm.getFrameViewModel(k).getTileViewModelArray()) || []) {
+      const div = tryq(() => t.getTileView().getTileViewportDiv()), fr = div && div.closest('[id^="FrameView"]');
+      const id = tryq(() => t.getTileModel().getImageData().imgInfo.studyId);
+      if (!fr || !id || !div.getBoundingClientRect().width || live.has(fr)) continue;
+      live.add(fr);
+      const isCur = !!(cur && tryq(() => SI.isMatching(cur.studyId, id)));
+      const age = isCur ? 'Current study' : cmpAge(cur, cmpStudy(V, id));
+      let b = fr.querySelector(':scope > .vt-cmpbar');
+      if (!b) {
+        b = document.createElement('div');
+        b.className = 'vt-cmpbar';
+        b.innerHTML = '<span class="vt-cb-dot"></span><span class="vt-cb-age"></span><span class="vt-cb-gap"></span>' +
+          '<button class="vt-cb-drop" title="Drop this prior; the next best one takes its place">Drop</button>' +
+          '<button class="vt-cb-close" title="Close the comparison (Alt+G)">Close</button>';
+        for (const ev of ['pointerdown', 'mousedown', 'mouseup', 'pointerup', 'pointermove', 'mousemove', 'touchstart', 'touchend', 'auxclick', 'dblclick', 'wheel', 'contextmenu']) b.addEventListener(ev, (e) => { e.stopPropagation(); if (!/contextmenu|wheel|move|touch/.test(ev)) e.preventDefault(); });
+        b.addEventListener('click', (e) => {
+          e.stopPropagation(); e.preventDefault();
+          const W = findNS(); if (!W) return;
+          if (e.target.closest('.vt-cb-close')) cmpClose(W);
+          else if (e.target.closest('.vt-cb-drop') && b.vtId) cmpDropOne(W, b.vtId);
+        });
+        fr.appendChild(b);
+      }
+      b.vtId = isCur ? null : id;
+      b.classList.toggle('vt-cb-cur', isCur);
+      const ag = b.querySelector('.vt-cb-age'); if (ag.textContent !== age) ag.textContent = age;
+      b.querySelector('.vt-cb-drop').style.display = isCur || !cmpLast ? 'none' : '';
+      if (!fr.hasAttribute('data-vt-cmpbar')) { fr.setAttribute('data-vt-cmpbar', ''); if (getComputedStyle(fr).position === 'static') fr.style.position = 'relative'; }
+    }
+    for (const b of document.querySelectorAll('.vt-cmpbar')) if (!live.has(b.parentElement)) { b.parentElement && b.parentElement.removeAttribute('data-vt-cmpbar'); b.remove(); }
   }
   // The SR/PDF button does nothing for a study with no structured report or
   // PDF, so it looks switched off there. Only the series' type codes are
@@ -4976,7 +5156,7 @@
       if (h > 40 && h < 400 && Math.abs(h - b.height) >= 1) { bx.style.setProperty('height', h + 'px', 'important'); bx.dataset.vtFit = '1'; }
     }
   };
-  setInterval(() => { placeSkinBtn(); alignSkinBtn(); studyBoxFit(); srIcon(); if (!cmpDone) cmpDone = !!patchCompare(); if (!matchDone) matchDone = !!patchCompareMatch(); compareIcons(); }, 1000);
+  setInterval(() => { placeSkinBtn(); alignSkinBtn(); studyBoxFit(); srIcon(); if (!cmpDone) cmpDone = !!patchCompare(); if (!matchDone) matchDone = !!patchCompareMatch(); compareIcons(); cmpBars(); }, 1000);
   setInterval(reportPage, 100);
   window.addEventListener('keydown', (e) => {
     if (!(e.altKey && e.shiftKey && e.code === 'KeyL') || e.repeat) return;

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.40.1
+// @version      0.41.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -4696,6 +4696,18 @@
       background: #3A2A10; border: 1px solid #7A5A20; color: #F5DFAE; font: 13px/1.35 ${SANS};
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); pointer-events: none; opacity: 0; transition: opacity 160ms ease; }
     #vt-toast.vt-open { opacity: 1; }
+    #vt-ask { position: fixed; z-index: 2147483600; left: 50%; top: 50%; translate: -50% -50%; max-width: min(440px, 90vw);
+      padding: 18px 24px 16px; background: #121923; border: 1px solid rgba(91, 155, 255, 0.6); border-radius: 12px;
+      box-shadow: 0 0 0 1px rgba(91, 155, 255, 0.15), 0 24px 60px rgba(0, 0, 0, 0.6); color: ${C.bright};
+      font: 14px/1.4 ${SANS}; text-align: center; }
+    #vt-ask .vt-q { margin-top: 6px; color: ${C.text}; }
+    #vt-ask .vt-row { display: flex; gap: 10px; justify-content: center; margin-top: 14px; }
+    #vt-ask button { min-width: 88px; padding: 6px 14px; border-radius: 6px; border: 1px solid ${C.line}; background: ${C.bg1};
+      color: ${C.bright}; font: 500 13px ${SANS}; cursor: pointer; }
+    #vt-ask button:hover { background: ${C.bg2}; }
+    #vt-ask button.vt-yes { background: ${C.accent}; border-color: ${C.accent}; color: #0A0E13; }
+    #vt-ask button.vt-yes:hover { filter: brightness(1.1); }
+    #vt-ask button:focus-visible { outline: 2px solid rgba(91, 155, 255, 0.6); outline-offset: 2px; }
     /* Messages about the whole viewer: in the middle of the screen, styled
        as a dialog with a blue edge (the viewer's own messages match it). */
     #vt-toast.vt-centre { max-width: 420px; padding: 16px 24px; background: #121923; border: 1px solid rgba(91, 155, 255, 0.6);
@@ -4736,6 +4748,52 @@
     }
     clearTimeout(toastT);
     toastT = setTimeout(() => t.classList.remove('vt-open'), 3200);
+  }
+  // A question in the middle of the screen, styled as the centred message,
+  // with a button and Cancel. Enter on the button (focused at first)
+  // answers yes; Escape or a click elsewhere cancels. No key reaches the
+  // viewer while it is open; a new question replaces it.
+  let closeAsk = null;
+  function ask(msg, q, yes, onYes) {
+    if (closeAsk) closeAsk(false);
+    const a = document.createElement('div');
+    a.id = 'vt-ask';
+    a.setAttribute('role', 'alertdialog');
+    a.setAttribute('aria-modal', 'true');
+    const p1 = document.createElement('div'); p1.textContent = msg;
+    const p2 = document.createElement('div'); p2.className = 'vt-q'; p2.textContent = q;
+    const row = document.createElement('div'); row.className = 'vt-row';
+    const by = document.createElement('button'); by.type = 'button'; by.className = 'vt-yes'; by.textContent = yes;
+    const bn = document.createElement('button'); bn.type = 'button'; bn.textContent = 'Cancel';
+    row.append(bn, by);
+    a.append(p1, p2, row);
+    block(a);
+    const close = (go) => {
+      if (closeAsk !== close) return;
+      closeAsk = null;
+      for (const t of ['keydown', 'keyup', 'keypress']) window.removeEventListener(t, key, true);
+      window.removeEventListener('pointerdown', out, true);
+      a.remove();
+      if (go) { try { onYes(); } catch (e) { console.warn('Viewer tweaks: ask', e); } }
+    };
+    closeAsk = close;
+    // Every key stays here (the buttons' own Space still works).
+    const key = (e) => {
+      e.stopPropagation();
+      if (e.type !== 'keydown') return;
+      if (e.key === 'Escape') { e.preventDefault(); close(false); }
+      else if (e.key === 'Enter') { e.preventDefault(); close(document.activeElement === by); }
+      else if (e.key === 'Tab') { e.preventDefault(); (document.activeElement === by ? bn : by).focus(); }
+    };
+    const out = (e) => { if (!a.contains(e.target)) close(false); };
+    by.addEventListener('click', (e) => { e.preventDefault(); close(true); });
+    bn.addEventListener('click', (e) => { e.preventDefault(); close(false); });
+    for (const t of ['keydown', 'keyup', 'keypress']) window.addEventListener(t, key, true);
+    window.addEventListener('pointerdown', out, true);
+    const t = document.getElementById('vt-toast');
+    if (t) t.classList.remove('vt-open');
+    document.body.appendChild(a);
+    by.focus();
   }
   // The avocado: the ticked features on or off together.
   function clickSwitch(b) {
@@ -4974,6 +5032,9 @@
   // The last compare asked for (its full list), and the priors dropped from
   // it, so a dropped prior's place can go to the next best one.
   let cmpLast = null, cmpDrop = null, cmpPass = false, cmpReopen = false, cmpGen = 0, cmpBlocked = false;
+  // Later studies: only when asked for, after no earlier one was found
+  // (for this comparison and its Drops; a new comparison starts without).
+  let cmpLaterOk = false, cmpLaterNext = false;
   const cmpKey = (id) => id ? (id.studyInstanceId || '') + '|' + String(id.dataSource || '').toLowerCase() : '';
   function cmpStudy(V, id) {
     const SC = V.StudyContext, SI = V.StudyIdentifier;
@@ -4995,15 +5056,18 @@
     P.notifyContainer = function (m) {
       try {
         const fresh = isOn() && !cmpPass && m && m.operation === E.SameSeriesComparisons && !tryq(() => compareOpen(V));
-        if (fresh) { cmpLast = null; cmpBlocked = false; if (!cmpReopen) cmpDrop = null; }
+        // A comparison closing (not for a Drop's reopen): later studies off again.
+        if (m && m.operation === E.SameSeriesComparisons && !cmpReopen && tryq(() => compareOpen(V))) cmpLaterOk = false;
+        if (fresh) { cmpLast = null; cmpBlocked = false; if (!cmpReopen) { cmpDrop = null; cmpLaterOk = cmpLaterNext; } cmpLaterNext = false; }
         if (fresh && (m.mgLayoutStepId === undefined || m.mgLayoutStepId === null) && Array.isArray(m.studyIds) && m.studyIds.length > 1 && m.studyId) {
           const low = (x) => (x ? String(x).toLowerCase() : ''), pick = m.studyId, ds = low(pick.dataSource);
           const same = (id) => id && id.studyInstanceId === pick.studyInstanceId && low(id.dataSource) === ds;
-          const hasPick = m.studyIds.some(same), seen = new Set();
+          const hasPick = m.studyIds.some(same);
           if (!cmpDrop || cmpDrop.series !== m.seriesId) cmpDrop = { series: m.seriesId, keys: new Set() };
           cmpLast = Object.assign({}, m, { studyIds: m.studyIds.slice() });
           const pst = cmpStudy(V, pick), pr = regionOf(pst);
-          const keep = m.studyIds.filter((id, i) => {
+          // (each pass with its own record of studies already seen)
+          const fits = (later, seen = new Set()) => (id, i) => {
             if (!id) return false;
             const uid = id.studyInstanceId;
             // (the picked series' own study wins over another copy of it)
@@ -5012,12 +5076,21 @@
             if (i === 0 || same(id) || tryq(() => V.StudyIdentifier.isMatching(V.StudyContext.currentStudyId, id))) return true;
             if (cmpDrop.keys.has(cmpKey(id))) return false;
             const st = cmpStudy(V, id);
-            return !st || (regionsFit(pr, regionOf(st)) && !isLater(st, pst));
-          });
+            return !st || (regionsFit(pr, regionOf(st)) && (later || !isLater(st, pst)));
+          };
+          const keep = m.studyIds.filter(fits(cmpLaterOk));
           if (keep.length < 2) {
             cmpBlocked = true;
             if (cmpReopen) return undefined;
-            toast('No other study to compare with.', 'centre');
+            if (!cmpLaterOk && m.studyIds.filter(fits(true)).length >= 2) {
+              const again = cmpLast;
+              ask('No earlier studies to compare with.', 'Compare with later studies?', 'Yes', () => {
+                // (not if a comparison has opened meanwhile, or the avocado is off)
+                if (!isOn() || tryq(() => compareOpen(V))) return;
+                cmpLaterNext = true;
+                try { cmpSend(V, again, false); } finally { cmpLaterNext = false; }
+              });
+            } else toast('No other studies to compare with.', 'centre');
             return undefined;
           }
           m.studyIds = keep;
@@ -5139,12 +5212,12 @@
                 const back = [];
                 try {
                   if (study && Array.isArray(study.series) && !tryq(() => SI.isMatching(cur, study.studyId))) {
-                    // (another region or side, or a later study: no series of it matches)
+                    // (another region or side, or a later study unless asked for: no series of it matches)
                     // (a series picked by hand in this comparison before a Drop comes back)
                     const own = tryq(() => SI.isMatching(study.studyId, m.studyId));
                     const ch = own ? m.seriesId : cmpDrop && cmpDrop.chosen && cmpDrop.chosen.get(cmpKey(study.studyId));
                     const kc = ch ? study.series.findIndex((x) => x && x.uuid === ch) : -1;
-                    const skip = kc < 0 && (!regionsFit(pr, regionOf(study)) || isLater(study, pst));
+                    const skip = kc < 0 && (!regionsFit(pr, regionOf(study)) || (!cmpLaterOk && isLater(study, pst)));
                     const k = kc >= 0 ? kc : skip ? -1 : cmpPick(ref, study.series);
                     study.series.forEach((sr, i) => {
                       if (!sr || sr.isMammo) return;
@@ -5320,7 +5393,7 @@
       const H = V.LayoutHelper || {};
       if (!compareOpen(V) && H.viewerReady !== false && !H.isComparisonInProgress && !H.isSameSeriesComparisonInProgress) {
         cmpDrop = keepDrop; cmpSend(V, last, false); tries++;
-        if (cmpBlocked) { fail(); toast('No other study to compare with.', 'centre'); return; }
+        if (cmpBlocked) { fail(); toast('No other studies left to compare with.', 'centre'); return; }
         const t1 = Date.now();
         const check = () => {
           if (gen !== cmpGen) return;

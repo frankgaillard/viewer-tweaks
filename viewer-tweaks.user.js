@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.40.0
+// @version      0.40.1
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -102,13 +102,11 @@
       #Lm_PrevComparison, #Lm_NextComparison, #Lm_ThinklogChat, #Lm_Close) { display: none !important; }
       /* The viewer's dividers too (the one before the avocado is ours). */
       #Base0_TB_LM .VDivider_IV { display: none !important; }
-      /* In MPR, each view's link icons (bottom left): linking scroll,
-         window and zoom between series does nothing there. Hidden in place. */
-      html:not(.vt-off-mpr) :is([id^="FrameView"]:has(.Localizer_LC_IV), [id^="FrameView"]:has(.vt-mpr-svg), [data-vt-mprf]) .LinkIcons_IR_IV {
-        visibility: hidden !important; pointer-events: none !important; }
-      /* And the scale ruler (bottom right; it wanders while the split is resized). */
-      html:not(.vt-off-mpr) :is([id^="FrameView"]:has(.Localizer_LC_IV), [id^="FrameView"]:has(.vt-mpr-svg), [data-vt-mprf]) .Line_TO_IV:has(> span.cm) {
-        visibility: hidden !important; }`);
+      /* Each view's link icons (bottom left), in every view (Frank,
+         2026-12-07). Hidden in place. */
+      .TileView_IV .LinkIcons_IR_IV { visibility: hidden !important; pointer-events: none !important; }
+      /* And the scale ruler (its layer marked when the viewer draws it). */
+      [data-vt-scale] { visibility: hidden !important; }`);
     iconSheet.media = want('icons') ? 'all' : 'not all';
   };
   syncIcons();
@@ -2264,6 +2262,21 @@
       }
     }
 
+    // The scale ruler is drawn by the viewer on a canvas in a plain
+    // annotation layer: after each of its draws the layer is marked, and the
+    // "seldom used" sheet hides marked layers. Drawing itself is unchanged.
+    function patchScale(V) {
+      const P = V.ScaleMarkerLayerView && V.ScaleMarkerLayerView.prototype;
+      if (!P || typeof P.draw !== 'function' || Object.prototype.hasOwnProperty.call(P, '__vtScale')) return;
+      Object.defineProperty(P, '__vtScale', { value: true });
+      const orig = P.draw;
+      P.draw = function () {
+        const r = orig.apply(this, arguments);
+        const el = this.layerEl;
+        if (el && el.setAttribute && !el.hasAttribute('data-vt-scale')) el.setAttribute('data-vt-scale', '');
+        return r;
+      };
+    }
     // The viewer hit-tests its crosshair from its own data, not the page, so
     // its hidden lines could still be grabbed. Ignore them in our tiles.
     function patchLocalizer(V) {
@@ -2679,7 +2692,7 @@
 
     function scan() {
       const V = NS();
-      if (V) { quiet(() => patchLocalizer(V)); quiet(() => patchRender(V)); quiet(() => patchSwitch(V)); }
+      if (V) { quiet(() => patchLocalizer(V)); quiet(() => patchRender(V)); quiet(() => patchSwitch(V)); quiet(() => patchScale(V)); }
       // Mid double-click switch: leave the fourth tile as it was set.
       if (V && Date.now() < holdUntil) return;
       if (!V || !enabled || Date.now() < pausedUntil) {
@@ -4692,7 +4705,7 @@
   const FEATURES = [
     ['skin', 'New look', 'Colours, fonts, icons, quieter image text'],
     ['mpr', 'MPR tools', 'Linked planes, oblique tumble, projection bar, resizable 2x2'],
-    ['icons', 'Hide seldom used icons', 'Dictation, sign, skip, SR/PDF, comparison, chat, close, the dividers; in MPR the link icons and the ruler'],
+    ['icons', 'Hide seldom used icons', 'Dictation, sign, skip, SR/PDF, comparison, chat, close, the dividers, each view\'s link icons and ruler'],
   ];
   // Options inside a feature: [key, parent, title, description].
   const SUBS = [['quiet', 'skin', 'Understated text', 'Image text small and dim until the mouse is near']];

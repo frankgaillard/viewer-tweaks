@@ -1,6 +1,7 @@
 // MPR: the viewer's one active-view border, moved by its style to the view
 // under the mouse, is marked (invisible) at once, not at the next scan; and
-// the scale ruler line is hidden in MPR views.
+// the scale ruler (its own layer, marked when the viewer draws it) is hidden,
+// while text lines with "cm" and other annotation layers stay.
 const {chromium}=require('playwright');const fs=require('fs');
 (async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:900,height:900}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
 await p.goto('file://'+__dirname+'/mock.html');
@@ -19,10 +20,13 @@ const r=await p.evaluate(async()=>{
   const a2=a.cloneNode();a2.classList.remove('vt-noactive');a.replaceWith(a2);await Promise.resolve();await Promise.resolve();out.replaced=a2.classList.contains('vt-noactive');
   const tb=document.createElement('div');tb.className='toast_msg_box bottom right';Object.assign(tb.style,{position:'absolute',right:'0',bottom:'0',width:'602px'});tb.innerHTML='<div class="toast_alert alert-info" style="width:502px;background:rgb(217,237,247)"><span>Loading test</span></div>';document.body.appendChild(tb);
   const q=tb.firstChild.getBoundingClientRect();out.toast=[Math.round(q.left+q.width/2-innerWidth/2),Math.round(q.top+q.height/2-innerHeight/2),getComputedStyle(tb.firstChild).backgroundColor].join(' ');tb.remove();
-  out.ruler=getComputedStyle(ln).visibility;out.other=getComputedStyle(ww).visibility;return out;});
+  const V=window.vendor.app.viewer;let drew=0;V.ScaleMarkerLayerView=class{constructor(d){this.layerEl=document.createElement('div');this.layerEl.className='Layer_AN_IV';d.appendChild(this.layerEl);}draw(){drew++;return 7;}};
+  await new Promise(r=>setTimeout(r,250));const sm=new V.ScaleMarkerLayerView(tile);out.drawRet=sm.draw();out.drew=drew;
+  const other=document.createElement('div');other.className='Layer_AN_IV';tile.appendChild(other);
+  out.ruler=getComputedStyle(sm.layerEl).visibility;out.other=[ln,ww,other].map(e=>getComputedStyle(e).visibility).join('/');return out;});
 console.log(JSON.stringify(r));
 if(!r.marked)errs.push('no MPR frame marked');
 if(!(r.first&&!r.away&&r.back&&r.reset&&r.replaced))errs.push('border not re-marked at once: '+JSON.stringify(r));
 if(!/^-?[01] -?[01] rgb\(18, 25, 35\)$/.test(r.toast||''))errs.push('viewer message not centred as a dialog: '+r.toast);
-if(r.ruler!=='hidden'||r.other!=='visible')errs.push('ruler: '+r.ruler+' other '+r.other);
+if(r.ruler!=='hidden'||r.other!=='visible/visible/visible'||r.drawRet!==7||r.drew!==1)errs.push('ruler: '+r.ruler+' other '+r.other);
 console.log(errs.length?'FAIL':'PASS','errors',errs);await b.close();if(errs.length)process.exitCode=1;})();

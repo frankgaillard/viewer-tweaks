@@ -17,9 +17,12 @@ const r=await p.evaluate(async()=>{
   const ww=document.createElement('div');ww.className='Line_TO_IV';ww.innerHTML='<span>WW: 1</span>';lay.appendChild(ww);
   a.className='ActiveTileLayer_IV';await Promise.resolve();out.reset=a.classList.contains('vt-noactive');
   const a2=a.cloneNode();a2.classList.remove('vt-noactive');a.replaceWith(a2);await Promise.resolve();await Promise.resolve();out.replaced=a2.classList.contains('vt-noactive');
+  const tb=document.createElement('div');tb.className='toast_msg_box bottom right';Object.assign(tb.style,{position:'absolute',right:'0',bottom:'0',width:'602px'});tb.innerHTML='<div class="toast_alert alert-info" style="width:502px;background:rgb(217,237,247)"><span>Loading test</span></div>';document.body.appendChild(tb);
+  const q=tb.firstChild.getBoundingClientRect();out.toast=[Math.round(q.left+q.width/2-innerWidth/2),Math.round(q.top+q.height/2-innerHeight/2),getComputedStyle(tb.firstChild).backgroundColor].join(' ');tb.remove();
   out.ruler=getComputedStyle(ln).visibility;out.other=getComputedStyle(ww).visibility;return out;});
 console.log(JSON.stringify(r));
 if(!r.marked)errs.push('no MPR frame marked');
 if(!(r.first&&!r.away&&r.back&&r.reset&&r.replaced))errs.push('border not re-marked at once: '+JSON.stringify(r));
+if(!/^-?[01] -?[01] rgb\(18, 25, 35\)$/.test(r.toast||''))errs.push('viewer message not centred as a dialog: '+r.toast);
 if(r.ruler!=='hidden'||r.other!=='visible')errs.push('ruler: '+r.ruler+' other '+r.other);
 console.log(errs.length?'FAIL':'PASS','errors',errs);await b.close();if(errs.length)process.exitCode=1;})();

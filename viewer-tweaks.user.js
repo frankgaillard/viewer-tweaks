@@ -642,6 +642,22 @@
     .Row_DH_IV:nth-child(2n+1) > td { background-color: ${C.bg1} !important; }
   `);
 
+  // ---- The viewer's own messages ("Loading priors" and such) ------------
+  // Shown in the middle of the screen as a blue-edged dialog, as the script's
+  // own messages about the whole viewer are, instead of a pale box at the
+  // bottom right. Warnings keep a warm edge.
+  skinStyle(`
+    .toast_msg_box { left: 50% !important; top: 50% !important; right: auto !important; bottom: auto !important;
+      translate: -50% -50%; width: max-content !important; max-width: min(480px, 90vw); padding: 0 !important; margin: 0 !important; }
+    .toast_msg_box .toast_alert + .toast_alert { margin-top: 8px !important; }
+    .toast_msg_box .toast_alert { width: auto !important; margin: 0 !important; padding: 16px 24px !important;
+      background: #121923 !important; border: 1px solid rgba(91, 155, 255, 0.6) !important; border-radius: 12px !important;
+      color: ${C.bright} !important; font: 14px/1.35 ${SANS} !important; text-align: center;
+      box-shadow: 0 0 0 1px rgba(91, 155, 255, 0.15), 0 24px 60px rgba(0, 0, 0, 0.6) !important; }
+    .toast_msg_box .toast_alert:is(.alert-warning, .alert-danger) { border-color: #7A5A20 !important; }
+    .toast_msg_box .toast_alert * { color: inherit !important; }
+  `);
+
   // ---- Image-area text: quiet until wanted -----------------------------
   // Normally small and dim. When the mouse is over any of a view's text
   // (worked out below from positions only), that view's text returns to
@@ -4667,9 +4683,10 @@
       background: #3A2A10; border: 1px solid #7A5A20; color: #F5DFAE; font: 13px/1.35 ${SANS};
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); pointer-events: none; opacity: 0; transition: opacity 160ms ease; }
     #vt-toast.vt-open { opacity: 1; }
-    /* Messages about the whole viewer: in the middle of the screen, in the
-       menus' navy (the viewer's own loading message is matched to it). */
-    #vt-toast.vt-centre { max-width: 420px; padding: 14px 22px; background: ${C.menu}; border-color: ${C.edge}; color: ${C.bright};
+    /* Messages about the whole viewer: in the middle of the screen, styled
+       as a dialog with a blue edge (the viewer's own messages match it). */
+    #vt-toast.vt-centre { max-width: 420px; padding: 16px 24px; background: #121923; border: 1px solid rgba(91, 155, 255, 0.6);
+      border-radius: 12px; box-shadow: 0 0 0 1px rgba(91, 155, 255, 0.15), 0 24px 60px rgba(0, 0, 0, 0.6); color: ${C.bright};
       font-size: 14px; text-align: center; }
   `);
   const FEATURES = [

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.39.2
+// @version      0.40.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -58,25 +58,30 @@
   //
   // Preferences (avocado menu): which features the avocado switches
   // ("skin": the new look; "mpr": the MPR tools; "icons": seldom used
-  // toolbar buttons hidden), and whether they are on now. Unticked features
+  // toolbar buttons hidden), "quiet" (part of the new look: image text
+  // small and dim until the mouse is near), and whether they are on now. Unticked features
   // stay off; the avocado turns the ticked ones on or off together, so with
   // all ticked it gives the plain viewer back.
   const PREF_KEY = 'vt-prefs';
   const prefs = (() => {
     try {
       const o = JSON.parse(localStorage.getItem(PREF_KEY) || 'null');
-      if (o && typeof o === 'object') return { skin: o.skin !== false, mpr: o.mpr !== false, icons: o.icons !== false, on: o.on !== false };
+      if (o && typeof o === 'object') return { skin: o.skin !== false, mpr: o.mpr !== false, icons: o.icons !== false, quiet: o.quiet !== false, on: o.on !== false };
     } catch (e) { /* storage unavailable */ }
     // First run with this version: carry over the old separate switches.
     let skin = true, mpr = true;
     try { skin = localStorage.getItem('vt-skin-off') !== '1'; mpr = localStorage.getItem('vt-mpr-off') !== '1'; } catch (e) { /* storage unavailable */ }
-    return { skin, mpr, icons: true, on: true };
+    return { skin, mpr, icons: true, quiet: true, on: true };
   })();
   const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) { /* storage unavailable */ } };
   const want = (k) => prefs.on && prefs[k];
   const mprHooks = [];
   const markMpr = () => { const r = document.documentElement; if (r) r.classList.toggle('vt-off-mpr', !want('mpr')); else requestAnimationFrame(markMpr); };
   markMpr();
+  // Understated text off: image text at full size and brightness always
+  // (the rules below that ask for it only apply with the new look on).
+  const markQuiet = () => { const r = document.documentElement; if (r) r.classList.toggle('vt-loud', !prefs.quiet); else requestAnimationFrame(markQuiet); };
+  markQuiet();
   let skinOn = want('skin');
   const skinSheets = [];
   const skinStyle = (css) => {
@@ -96,7 +101,14 @@
     if (!iconSheet) iconSheet = addStyle(`#Base0_TB_LM :is(#Lm_Dictation, #Lm_SignStudy, #Lm_SkipStudy, #Lm_OpenDicomSR_PDF,
       #Lm_PrevComparison, #Lm_NextComparison, #Lm_ThinklogChat, #Lm_Close) { display: none !important; }
       /* The viewer's dividers too (the one before the avocado is ours). */
-      #Base0_TB_LM .VDivider_IV { display: none !important; }`);
+      #Base0_TB_LM .VDivider_IV { display: none !important; }
+      /* In MPR, each view's link icons (bottom left): linking scroll,
+         window and zoom between series does nothing there. Hidden in place. */
+      html:not(.vt-off-mpr) :is([id^="FrameView"]:has(.Localizer_LC_IV), [id^="FrameView"]:has(.vt-mpr-svg), [data-vt-mprf]) .LinkIcons_IR_IV {
+        visibility: hidden !important; pointer-events: none !important; }
+      /* And the scale ruler (bottom right; it wanders while the split is resized). */
+      html:not(.vt-off-mpr) :is([id^="FrameView"]:has(.Localizer_LC_IV), [id^="FrameView"]:has(.vt-mpr-svg), [data-vt-mprf]) .Line_TO_IV:has(> span.cm) {
+        visibility: hidden !important; }`);
     iconSheet.media = want('icons') ? 'all' : 'not all';
   };
   syncIcons();
@@ -105,6 +117,7 @@
     savePrefs();
     syncIcons();
     if (skinOn !== want('skin')) setSkin(want('skin'));
+    markQuiet();
     markMpr();
     for (const h of mprHooks) { try { h(want('mpr')); } catch (e) { console.warn('Viewer tweaks: MPR switch', e); } }
     if (typeof syncSwitch === 'function') syncSwitch();
@@ -827,6 +840,10 @@
     [data-vt-tray] { translate: 5px -5px; scale: calc(1 + 0.45 * var(--vt-g, 0)); transform-origin: left bottom !important;
       transition: scale 120ms ease !important; border-radius: 5px !important; clip-path: inset(0 round 5px); }
     @media (prefers-reduced-motion: reduce) { [data-vt-hdr], [data-vt-grp], [data-vt-tray], .TileView_IV .BLRegion_TO_IV { transition: none !important; } }
+    /* Understated text off: full size and brightness, no growing. */
+    html.vt-loud .TileView_IV > .Layer_TO_IV { font-size: 100% !important; opacity: 1 !important; }
+    html.vt-loud .TileView_IV .Layer_TO_IV .TLRegion_TO_IV[data-vt-grp] { font-size: 100% !important; }
+    html.vt-loud :is([data-vt-hdr], [data-vt-grp], [data-vt-tray]) { scale: 1 !important; }
   `);
   {
     const GAPY = 5, GAPX = 6;
@@ -2507,11 +2524,15 @@
       .vt-split .vt-sv::after { left: 2px; top: 0; bottom: 0; width: 2px; }
       .vt-split .vt-sh::after { top: 2px; left: 0; right: 0; height: 2px; }
       .vt-split .vt-sv:hover::after, .vt-split .vt-sh:hover::after, .vt-split.vt-on-x .vt-sv::after, .vt-split.vt-on-y .vt-sh::after { opacity: 1; }
-      .vt-split .vt-sc:hover ~ .vt-sv::after, .vt-split .vt-sc:hover ~ .vt-sh::after { opacity: 1; }
+      /* The centre moves both lines, so both light up. */
+      .vt-split.vt-hov-xy .vt-sv::after, .vt-split.vt-hov-xy .vt-sh::after { opacity: 1; }
+      /* Being dragged: the active yellow. */
+      .vt-split.vt-on-x .vt-sv::after, .vt-split.vt-on-y .vt-sh::after { background: ${C.active}; transition: none; }
       .vt-switching .vt-split, .vt-split.vt-off { display: none; }
       html.vt-split-drag, html.vt-split-drag * { cursor: var(--vt-split-cursor) !important; user-select: none !important; }
-      html.vt-split-drag .vt-mpr-svg { visibility: hidden; }
-      html.vt-split-drag .TileView_IV > *:not(canvas):not(:has(canvas)):not(.Layer_TO_IV):not(.vt-four) { visibility: hidden; }
+      /* Over a line or dragging it: only the pictures and their corner text. */
+      html:is(.vt-split-drag, .vt-split-hover:not(.vt-off-mpr)) .vt-mpr-svg { visibility: hidden; }
+      html:is(.vt-split-drag, .vt-split-hover:not(.vt-off-mpr)) .TileView_IV > *:not(canvas):not(:has(canvas)):not(.Layer_TO_IV):not(.vt-four) { visibility: hidden; }
     `;
     (document.head || document.documentElement).appendChild(splitStyle);
     for (const type of ['pointerdown', 'mousedown', 'mouseup', 'pointerup', 'click', 'dblclick', 'contextmenu']) {
@@ -2533,6 +2554,7 @@
         } else if (type === 'mouseup' && splitDrag) {
           const d = splitDrag;
           splitDrag = null;
+          setSplitHover(h);
           d.c.classList.remove('vt-on-x', 'vt-on-y');
           document.documentElement.classList.remove('vt-split-drag');
           previewEnd(d);
@@ -2546,11 +2568,28 @@
         }
       }, true);
     }
+    // Over a line (the cursor has changed): the same quiet view as a drag.
+    let splitHov = null;
+    const setSplitHover = (h) => {
+      if (h === splitHov) return;
+      if (splitHov && splitHov.parentElement) splitHov.parentElement.classList.remove('vt-hov-xy');
+      splitHov = h;
+      if (h && h.dataset.ax === 'xy') h.parentElement.classList.add('vt-hov-xy');
+      document.documentElement.classList.toggle('vt-split-hover', !!h);
+    };
+    const handleAt = (t) => t && t.closest ? t.closest('.vt-split > [data-ax]') : null;
+    // (Not while dragging: crossing the centre must not light the other line.)
+    window.addEventListener('mouseover', (e) => { if (!splitDrag) setSplitHover(handleAt(e.target)); }, true);
+    window.addEventListener('mouseout', (e) => { if (!e.relatedTarget) setSplitHover(null); }, true);
+    window.addEventListener('blur', () => setSplitHover(null));
+    window.addEventListener('focus', () => setSplitHover(document.querySelector('.vt-split > [data-ax]:hover')));
+    // A handle gone or hidden (layout change, MPR off) takes the hover with it.
+    const checkSplitHover = () => { if (splitHov && (!splitHov.isConnected || !splitHov.getClientRects().length)) setSplitHover(null); };
     window.addEventListener('mousemove', (e) => {
       const d = splitDrag;
       if (!d) return;
       e.stopImmediatePropagation();
-      if (!(e.buttons & 1)) { previewEnd(d); splitDrag = null; d.c.classList.remove('vt-on-x', 'vt-on-y'); document.documentElement.classList.remove('vt-split-drag'); if (d.moved) { saveSplit(); quiet(() => relayout(d.c.__vtF)); } return; }
+      if (!(e.buttons & 1)) { previewEnd(d); splitDrag = null; setSplitHover(handleAt(e.target)); d.c.classList.remove('vt-on-x', 'vt-on-y'); document.documentElement.classList.remove('vt-split-drag'); if (d.moved) { saveSplit(); quiet(() => relayout(d.c.__vtF)); } return; }
       const b = d.c.__vtBox;
       if (!b) return;
       if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 3) return;
@@ -2593,13 +2632,32 @@
     }
     // No active-view border in MPR (2x2 or a single plane): marked by
     // where the border sits, whatever element the viewer keeps it in.
-    function markActive(frames) {
-      const boxes = [...frames].filter(Boolean).map((f) => f.getBoundingClientRect()).filter((b) => b.width > 0);
+    // The viewer keeps one border and moves it (its style) to the view under
+    // the mouse: marked again at once, before it is drawn, not at the next scan.
+    let activeFrames = new Set();
+    const activeSeen = new WeakSet();
+    const activeObs = new MutationObserver(() => { if (enabled && Date.now() >= pausedUntil) quiet(() => placeActive()); });
+    function placeActive() {
+      const boxes = [...activeFrames].filter((f) => f && f.isConnected).map((f) => f.getBoundingClientRect()).filter((b) => b.width > 0);
       for (const a of document.querySelectorAll('.ActiveTileLayer_IV')) {
+        // (Its class too, in case the viewer resets it; and its parent, in
+        // case the viewer puts in a new one.)
+        if (!activeSeen.has(a)) {
+          activeSeen.add(a);
+          activeObs.observe(a, { attributes: true, attributeFilter: ['style', 'class'] });
+          if (a.parentElement && !activeSeen.has(a.parentElement)) { activeSeen.add(a.parentElement); activeObs.observe(a.parentElement, { childList: true }); }
+        }
         const r = a.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
         const inMpr = boxes.some((b) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom);
         if (a.classList.contains('vt-noactive') !== inMpr) a.classList.toggle('vt-noactive', inMpr);
       }
+    }
+    function markActive(frames) {
+      activeFrames = frames;
+      // The MPR frames marked too (the link icons are hidden there).
+      for (const f of document.querySelectorAll('[data-vt-mprf]')) if (!frames.has(f)) f.removeAttribute('data-vt-mprf');
+      for (const f of frames) if (f && !f.hasAttribute('data-vt-mprf')) f.setAttribute('data-vt-mprf', '');
+      placeActive();
     }
     const frameOf = (div) => div && (div.closest('[id^="FrameView"]') || div.parentElement);
 
@@ -2608,7 +2666,12 @@
       if (V) { quiet(() => patchLocalizer(V)); quiet(() => patchRender(V)); quiet(() => patchSwitch(V)); }
       // Mid double-click switch: leave the fourth tile as it was set.
       if (V && Date.now() < holdUntil) return;
-      if (!V || !enabled || Date.now() < pausedUntil) { if ((tiles.size || tumbleTiles.size) && !drag) clearAll(); return; }
+      if (!V || !enabled || Date.now() < pausedUntil) {
+        if ((tiles.size || tumbleTiles.size) && !drag) clearAll();
+        for (const f of document.querySelectorAll('[data-vt-mprf]')) f.removeAttribute('data-vt-mprf');
+        checkSplitHover();
+        return;
+      }
       if (drag) return;
       try {
         for (const [, rec] of tiles) rec.seen = false;
@@ -2668,6 +2731,7 @@
           }
         }
         dropSplit(splitSeen);
+        checkSplitHover();
         for (const [t, rec] of [...tiles]) if (!rec.seen) dropRec(t, rec);
         for (const te of [...tumbleTiles.keys()]) if (!tumbleSeen.has(te)) dropTumble(te);
         // A control left in a tile that is no longer the fourth MPR tile.
@@ -4595,18 +4659,26 @@
       -webkit-mask: ${svgUrl('M5 12l5 5L20 7', 'black')} center / contain no-repeat; mask: ${svgUrl('M5 12l5 5L20 7', 'black')} center / contain no-repeat; }
     #vt-prefs .vt-t { color: #E3EAF3; }
     #vt-prefs .vt-d { display: block; font-size: 12px; color: #8C9AAE; }
+    #vt-prefs label.vt-sub { padding-left: 34px; }
+    #vt-prefs label.vt-dis { opacity: 0.4; pointer-events: none; }
     #vt-prefs .vt-f { margin-top: 6px; padding: 8px 8px 4px; border-top: 1px solid rgba(199, 210, 224, 0.10); font-size: 12px; color: #8C9AAE; }
     #vt-prefs .vt-f b { color: #E3EAF3; font-weight: 500; }
     #vt-toast { position: fixed; z-index: 2147483600; max-width: 260px; padding: 8px 12px; border-radius: 10px;
       background: #3A2A10; border: 1px solid #7A5A20; color: #F5DFAE; font: 13px/1.35 ${SANS};
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); pointer-events: none; opacity: 0; transition: opacity 160ms ease; }
     #vt-toast.vt-open { opacity: 1; }
+    /* Messages about the whole viewer: in the middle of the screen, in the
+       menus' navy (the viewer's own loading message is matched to it). */
+    #vt-toast.vt-centre { max-width: 420px; padding: 14px 22px; background: ${C.menu}; border-color: ${C.edge}; color: ${C.bright};
+      font-size: 14px; text-align: center; }
   `);
   const FEATURES = [
     ['skin', 'New look', 'Colours, fonts, icons, quieter image text'],
     ['mpr', 'MPR tools', 'Linked planes, oblique tumble, projection bar, resizable 2x2'],
-    ['icons', 'Hide seldom used icons', 'Dictation, sign, skip, SR/PDF, comparison, chat, close and the dividers'],
+    ['icons', 'Hide seldom used icons', 'Dictation, sign, skip, SR/PDF, comparison, chat, close, the dividers; in MPR the link icons and the ruler'],
   ];
+  // Options inside a feature: [key, parent, title, description].
+  const SUBS = [['quiet', 'skin', 'Understated text', 'Image text small and dim until the mouse is near']];
   const anyTicked = () => FEATURES.some(([k]) => prefs[k]);
   const isOn = () => prefs.on && anyTicked();
   const block = (el) => {
@@ -4619,10 +4691,19 @@
     let t = document.getElementById('vt-toast');
     if (!t) { t = document.createElement('div'); t.id = 'vt-toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
     t.textContent = msg;
-    const r = near.getBoundingClientRect();
+    const mid = near === 'centre';
+    t.classList.toggle('vt-centre', mid);
+    // Measured at the corner, so its last place doesn't squeeze it.
+    t.style.left = '0'; t.style.top = '0';
     t.classList.add('vt-open');
-    t.style.top = Math.round(r.bottom + 8) + 'px';
-    t.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - t.offsetWidth - 8, r.right - t.offsetWidth))) + 'px';
+    if (mid) {
+      t.style.top = Math.round((window.innerHeight - t.offsetHeight) / 2) + 'px';
+      t.style.left = Math.round((window.innerWidth - t.offsetWidth) / 2) + 'px';
+    } else {
+      const r = near.getBoundingClientRect();
+      t.style.top = Math.round(r.bottom + 8) + 'px';
+      t.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - t.offsetWidth - 8, r.right - t.offsetWidth))) + 'px';
+    }
     clearTimeout(toastT);
     toastT = setTimeout(() => t.classList.remove('vt-open'), 3200);
   }
@@ -4647,6 +4728,11 @@
     const m = document.getElementById('vt-prefs');
     if (m) {
       for (const i of m.querySelectorAll('input[data-k]')) i.checked = !!prefs[i.dataset.k];
+      // An option is greyed while its feature is unticked.
+      for (const [sk, pk] of SUBS) {
+        const i = m.querySelector(`input[data-k="${sk}"]`);
+        if (i) { i.disabled = !prefs[pk]; i.closest('label').classList.toggle('vt-dis', !prefs[pk]); }
+      }
       const f = m.querySelector('.vt-f');
       if (f) f.innerHTML = !anyTicked() ? 'Nothing ticked: the avocado does nothing.'
         : isOn() ? 'Now <b>on</b>. The avocado turns the ticked features off.' : 'Now <b>off</b>. The avocado turns the ticked features on.';
@@ -4658,8 +4744,9 @@
     m = document.createElement('div');
     m.id = 'vt-prefs';
     m.setAttribute('role', 'menu');
+    const row = (k, t, d, cls) => `<label${cls}><input type="checkbox" data-k="${k}"><span class="vt-cb" aria-hidden="true"></span><span><span class="vt-t">${t}</span><span class="vt-d">${d}</span></span></label>`;
     m.innerHTML = '<div class="vt-h">Viewer tweaks</div>' +
-      FEATURES.map(([k, t, d]) => `<label><input type="checkbox" data-k="${k}"><span class="vt-cb" aria-hidden="true"></span><span><span class="vt-t">${t}</span><span class="vt-d">${d}</span></span></label>`).join('') +
+      FEATURES.map(([k, t, d]) => row(k, t, d, '') + SUBS.filter((x) => x[1] === k).map(([sk, , st, sd]) => row(sk, st, sd, ' class="vt-sub"')).join('')).join('') +
       '<div class="vt-f"></div>';
     block(m);
     m.addEventListener('change', (e) => {
@@ -4667,7 +4754,8 @@
       if (!i) return;
       prefs[i.dataset.k] = i.checked;
       // Ticking a feature while everything is off turns it on: you see it.
-      if (i.checked) prefs.on = true;
+      // (An option inside one only changes how that feature looks.)
+      if (i.checked && !SUBS.some((x) => x[0] === i.dataset.k)) prefs.on = true;
       applyPrefs();
     });
     document.body.appendChild(m);
@@ -4899,7 +4987,7 @@
           if (keep.length < 2) {
             cmpBlocked = true;
             if (cmpReopen) return undefined;
-            toast('No other study to compare with.', { getBoundingClientRect: () => ({ bottom: 56, right: window.innerWidth / 2 + 170 }) });
+            toast('No other study to compare with.', 'centre');
             return undefined;
           }
           m.studyIds = keep;
@@ -5202,7 +5290,7 @@
       const H = V.LayoutHelper || {};
       if (!compareOpen(V) && H.viewerReady !== false && !H.isComparisonInProgress && !H.isSameSeriesComparisonInProgress) {
         cmpDrop = keepDrop; cmpSend(V, last, false); tries++;
-        if (cmpBlocked) { fail(); toast('No other study to compare with.', { getBoundingClientRect: () => ({ bottom: 56, right: window.innerWidth / 2 + 170 }) }); return; }
+        if (cmpBlocked) { fail(); toast('No other study to compare with.', 'centre'); return; }
         const t1 = Date.now();
         const check = () => {
           if (gen !== cmpGen) return;

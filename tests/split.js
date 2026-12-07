@@ -33,8 +33,26 @@ const stray=await p.evaluate(()=>{const i=new window.vendor.app.viewer.VolumeDat
 // the handle follows
 v=await mid('.vt-split .vt-sv');const t1=await p.evaluate(()=>{const a=document.getElementById('FrameView0_IV_Tile0').getBoundingClientRect(),b=document.getElementById('FrameView0_IV_Tile1').getBoundingClientRect();return (a.right+b.left)/2});console.log('handle at',v[0],'gap at',t1);
 if(Math.abs(v[0]-t1)>1)errs.push('handle not on the gap');
-// centre knob: both at once, up and left
-let c=await mid('.vt-split .vt-sc');await p.mouse.move(...c);await p.mouse.down();await p.mouse.move(c[0]-200,c[1]-120,{steps:5});await p.mouse.up();await p.waitForTimeout(300);
+// centre knob: both lines lit and the overlays hidden on hover; yellow while dragged
+const look=()=>p.evaluate(()=>{const g=(s)=>{const cs=getComputedStyle(document.querySelector(s),'::after');return cs.opacity+' '+cs.backgroundColor};return {hov:document.documentElement.classList.contains('vt-split-hover'),v:g('.vt-split .vt-sv'),h:g('.vt-split .vt-sh')}});
+await p.evaluate(()=>{const t0=document.getElementById('FrameView0_IV_Tile0'),t1=document.getElementById('FrameView0_IV_Tile1');const o=document.createElement('div');o.id='vt-test-ov';t0.appendChild(o);const sv=document.createElementNS('http://www.w3.org/2000/svg','svg');sv.setAttribute('class','vt-mpr-svg');t0.appendChild(sv);const li=document.createElement('div');li.className='LinkIcons_IR_IV';li.id='vt-test-li';t1.appendChild(li);});
+const vis=(id)=>p.evaluate(i=>getComputedStyle(document.getElementById(i)).visibility,id);
+await p.mouse.move(50,850);await p.waitForTimeout(200);
+if(await vis('vt-test-li')!=='hidden')errs.push('MPR link icons not hidden');
+if(await vis('vt-test-ov')!=='visible')errs.push('overlay hidden before hover');
+let c=await mid('.vt-split .vt-sc');await p.mouse.move(c[0]+100,c[1]+100);await p.mouse.move(...c);await p.waitForTimeout(300);
+if(await vis('vt-test-ov')!=='hidden')errs.push('overlay not hidden on hover');
+let lk=await look();console.log('centre hover',JSON.stringify(lk));if(!lk.hov||!lk.v.startsWith('1 rgba(91')||!lk.h.startsWith('1 rgba(91'))errs.push('centre hover: '+JSON.stringify(lk));
+await p.mouse.down();await p.mouse.move(c[0]-100,c[1]-60,{steps:3});await p.waitForTimeout(50);lk=await look();console.log('centre drag',JSON.stringify(lk));
+if(!lk.v.startsWith('1 rgb(255, 195, 0)')||!lk.h.startsWith('1 rgb(255, 195, 0)'))errs.push('drag not yellow: '+JSON.stringify(lk));
+await p.mouse.move(c[0]-200,c[1]-120,{steps:2});await p.mouse.up();await p.waitForTimeout(300);
+await p.mouse.move(50,850);await p.waitForTimeout(250);lk=await look();if(lk.hov||lk.v.startsWith('1 ')||lk.h.startsWith('1 '))errs.push('hover left on: '+JSON.stringify(lk));
+if(await vis('vt-test-ov')!=='visible')errs.push('overlay still hidden after leaving');
+// dragging the vertical line across the centre must not light the horizontal one
+{const v0=await mid('.vt-split .vt-sv');const cc=await mid('.vt-split .vt-sc');await p.mouse.move(v0[0],cc[1]-80);await p.mouse.down();await p.mouse.move(v0[0]+2,cc[1]-40,{steps:2});await p.mouse.move(v0[0]+4,cc[1],{steps:3});await p.waitForTimeout(150);
+const l2=await look();console.log('cross centre',JSON.stringify(l2));if(l2.h.startsWith('1 '))errs.push('other line lit mid-drag: '+JSON.stringify(l2));
+await p.mouse.up();await p.mouse.move(50,850);await p.waitForTimeout(250);}
+await p.evaluate(()=>{for(const i of ['vt-test-ov','vt-test-li'])document.getElementById(i).remove();document.querySelector('#FrameView0_IV_Tile0 .vt-mpr-svg').remove();});
 const w2=await p.evaluate(()=>window.__f.tileVMArray.map(t=>[t.tileDimension.width,t.tileDimension.height]));console.log('after centre drag',JSON.stringify(w2));
 if(!(w2[0][0]<w[0]-150&&w2[0][1]<300&&w2[2][1]===800-w2[0][1]))errs.push('centre drag failed');
 // a window resize: the viewer lays out again, the split stays

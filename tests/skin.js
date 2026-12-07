@@ -24,7 +24,14 @@ await p.click('#vt-skin-btn');await p.waitForTimeout(300);check('avocado off',aw
 await p.click('#vt-skin-btn');await p.waitForTimeout(300);check('avocado on',await st(),{skin:true,svgs:3,pressed:'true'});
 await p.click('#vt-skin-more');await p.waitForTimeout(100);check('menu open',await st(),{menu:true,closeHidden:true});
 const boxes=await p.evaluate(()=>[...document.querySelectorAll('#vt-prefs .vt-cb')].map(b=>{const r=b.getBoundingClientRect();return Math.round(r.width)+'x'+Math.round(r.height)+' '+getComputedStyle(b).backgroundColor}));console.log('boxes',boxes);
-if(!(boxes.length===3&&boxes.every(x=>x.startsWith('16x16 rgb(91, 155, 255)'))))fails.push('boxes not drawn ticked: '+boxes);
+if(!(boxes.length===4&&boxes.every(x=>x.startsWith('16x16 rgb(91, 155, 255)'))))fails.push('boxes not drawn ticked: '+boxes);
+{const q=()=>p.evaluate(()=>{const l=document.querySelector('.TileView_IV > .Layer_TO_IV');return {loud:document.documentElement.classList.contains('vt-loud'),op:l?getComputedStyle(l).opacity:'-',dis:document.querySelector('#vt-prefs input[data-k="quiet"]').disabled,on:JSON.parse(localStorage.getItem('vt-prefs')||'{}').on}});
+let r=await q();console.log('quiet on',r);if(r.loud||r.dis)fails.push('quiet default: '+JSON.stringify(r));
+await p.click('#vt-prefs label:has(input[data-k="quiet"])');await p.waitForTimeout(200);r=await q();console.log('quiet off',r);
+if(!r.loud||(r.op!=='-'&&r.op!=='1'))fails.push('understated off: '+JSON.stringify(r));
+await p.click('#vt-prefs label:has(input[data-k="quiet"])');await p.waitForTimeout(200);r=await q();if(r.loud)fails.push('understated back on: '+JSON.stringify(r));
+await p.click('#vt-prefs label:has(input[data-k="skin"])');await p.waitForTimeout(200);r=await q();console.log('skin unticked',r);if(!r.dis)fails.push('quiet not greyed without new look');
+await p.click('#vt-prefs label:has(input[data-k="skin"])');await p.waitForTimeout(200);r=await q();if(r.dis)fails.push('quiet still greyed');}
 await p.click('#vt-prefs label:has(input[data-k="mpr"])');await p.waitForTimeout(300);check('mpr unticked',await st(),{skin:true,svgs:0,menu:true});
 await p.mouse.click(450,600);await p.waitForTimeout(100);check('menu closed',await st(),{menu:false});
 await p.click('#vt-skin-btn');await p.waitForTimeout(300);check('look only off',await st(),{skin:false,svgs:0});

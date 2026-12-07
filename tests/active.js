@@ -1,0 +1,25 @@
+// MPR: the viewer's one active-view border, moved by its style to the view
+// under the mouse, is marked (invisible) at once, not at the next scan; and
+// the scale ruler line is hidden in MPR views.
+const {chromium}=require('playwright');const fs=require('fs');
+(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:900,height:900}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.goto('file://'+__dirname+'/mock.html');
+await p.addScriptTag({content:fs.readFileSync(require('path').join(__dirname,'..','viewer-tweaks.user.js'),'utf8')});await p.waitForTimeout(600);
+const r=await p.evaluate(async()=>{
+  const out={};const f=document.querySelector('[data-vt-mprf]');out.marked=!!f;if(!f)return out;
+  const tile=window.__tvms[0].getTileView().getTileViewportDiv(),t=tile.getBoundingClientRect();
+  const a=document.createElement('div');a.className='ActiveTileLayer_IV';Object.assign(a.style,{position:'fixed',left:t.left+'px',top:t.top+'px',width:t.width+'px',height:t.height+'px'});document.body.appendChild(a);
+  await new Promise(r=>setTimeout(r,250));out.first=a.classList.contains('vt-noactive');
+  a.style.left='-2000px';await Promise.resolve();out.away=a.classList.contains('vt-noactive');
+  a.style.left=t.left+'px';await Promise.resolve();out.back=a.classList.contains('vt-noactive');
+  const lay=tile.querySelector('.Layer_TO_IV')||tile.appendChild(Object.assign(document.createElement('div'),{className:'Layer_TO_IV'}));
+  const ln=document.createElement('div');ln.className='Line_TO_IV';ln.innerHTML='<span>5</span><span class="cm">cm</span>';lay.appendChild(ln);
+  const ww=document.createElement('div');ww.className='Line_TO_IV';ww.innerHTML='<span>WW: 1</span>';lay.appendChild(ww);
+  a.className='ActiveTileLayer_IV';await Promise.resolve();out.reset=a.classList.contains('vt-noactive');
+  const a2=a.cloneNode();a2.classList.remove('vt-noactive');a.replaceWith(a2);await Promise.resolve();await Promise.resolve();out.replaced=a2.classList.contains('vt-noactive');
+  out.ruler=getComputedStyle(ln).visibility;out.other=getComputedStyle(ww).visibility;return out;});
+console.log(JSON.stringify(r));
+if(!r.marked)errs.push('no MPR frame marked');
+if(!(r.first&&!r.away&&r.back&&r.reset&&r.replaced))errs.push('border not re-marked at once: '+JSON.stringify(r));
+if(r.ruler!=='hidden'||r.other!=='visible')errs.push('ruler: '+r.ruler+' other '+r.other);
+console.log(errs.length?'FAIL':'PASS','errors',errs);await b.close();if(errs.length)process.exitCode=1;})();

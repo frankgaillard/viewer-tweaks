@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.41.0
+// @version      0.42.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -4123,6 +4123,9 @@
       const show = P.show;
       P.show = function () {
         exp.dlg = this; exp.rng = null;
+        // (a dialog opened again starts with the shown series' name)
+        const dk0 = this.__vtDock;
+        if (dk0 && dk0.fi) { dk0.fi.value = ''; dk0.fi.__vtTyped = false; }
         if (enabled) {
           try { expDefault(this); } catch (e) { console.warn('Viewer tweaks: export type', e); }
           document.documentElement.classList.add('vt-exp-opening');
@@ -4133,16 +4136,49 @@
         if (enabled) { try { expTick(); } catch (e) { /* the next tick */ } }
         return out;
       };
+      // What the viewer reads from the dialog as it exports or prints: no
+      // text on the images (see expForce).
+      const u = P.updateExportParamWithUI;
+      if (typeof u === 'function') {
+        P.updateExportParamWithUI = function () {
+          // (header and footer are read only from the saved defaults: put
+          // the user's own back before each read, or a second read would
+          // take the forced ones as theirs)
+          const e = this.exportParams, own = this.__vtOwn;
+          if (e && own) { e.header = own.header; e.footer = own.footer; }
+          if (!enabled) this.__vtOwn = null;
+          const out = u.apply(this, arguments);
+          if (enabled && e) { this.__vtOwn = { anonymize: e.anonymize, header: e.header, footer: e.footer }; quiet(() => expForce(this, true)); }
+          return out;
+        };
+      }
+      // The saved defaults keep the user's own anonymise, header and footer
+      // (so Save to PACS, and the viewer with the script off, never take
+      // the forced ones).
+      const sp = P.saveParamsToPresets;
+      if (typeof sp === 'function') {
+        P.saveParamsToPresets = function () {
+          const e = this.exportParams, own = this.__vtOwn;
+          if (!e || !own) return sp.apply(this, arguments);
+          const keep = { anonymize: e.anonymize, header: e.header, footer: e.footer };
+          Object.assign(e, own);
+          try { return sp.apply(this, arguments); } finally { Object.assign(e, keep); }
+        };
+      }
+      // Printing names no download: a name set by an earlier Export press
+      // is dropped.
+      const pr = P.onBtnPrint;
+      if (typeof pr === 'function') P.onBtnPrint = function () { exp.fileName = null; return pr.apply(this, arguments); };
       const f = P.onBtnExport;
       if (typeof f === 'function') {
         P.onBtnExport = function () {
           if (enabled) quiet(() => expNoText(this));
           const mine = this === exp.dlg && expSync();
-          // The name the download is saved under (MPR export, other than
+          // The name the download is saved under (any type other than
           // Save to PACS); every press sets it or clears it.
           exp.fileName = null;
           const dk = this.__vtDock;
-          if (mine && enabled && dk && dk.fn && !dk.fn.hidden) { const n = cleanName(dk.fi.value); if (n) exp.fileName = { n, t: Date.now(), type: this.exportParams && this.exportParams.expType }; }
+          if (enabled && dk && dk.fn && !dk.fn.hidden) { const n = cleanName(dk.fi.value); if (n) exp.fileName = { n, t: Date.now(), type: this.exportParams && this.exportParams.expType }; }
           let back = null;
           if (mine) {
             try {
@@ -4159,8 +4195,10 @@
           }
           const out = f.apply(this, arguments);
           // Exported only if the viewer took it (it closes the dialog).
-          const m = this.modalDiv;
-          if (mine && (!m || !m.isConnected || m.style.display === 'none')) exp.exported = true;
+          const m = this.modalDiv, open = !!(m && m.isConnected && m.style.display !== 'none');
+          // (refused, the dialog still open: no download to name)
+          if (!mine && open) exp.fileName = null;
+          if (mine && !open) exp.exported = true;
           // (or it closes a moment later: still taken as exported; if it
           // stays open the export was refused, so the view goes back)
           else if (mine) {
@@ -4174,6 +4212,7 @@
               if (Date.now() - t0 < 1000) return;
               clearInterval(T);
               exp.exportTry = 0;
+              exp.fileName = null;
               if (back && exp.pv) quiet(() => expViewBack(back));
             }, 250);
           }
@@ -4355,14 +4394,14 @@
       }
       if (enabled) expNoText(d);
       // File name, for the types that download: as the series description
-      // (until typed in).
+      // (until typed in), followed by "reformat" for an MPR export.
       if (dk.fn) {
-        const want = exp.on && !!(T && P && P.expType !== T.Save);
+        const want = !!(T && T.Save !== undefined && P && P.expType !== T.Save);
         dk.fn.hidden = !want;
         const sdRow = dk.b.querySelector('.vt-dock-sd');
         if (sdRow) sdRow.classList.toggle('vt-sd-off', want);
         if (want && !dk.fi.__vtTyped && document.activeElement !== dk.fi) {
-          const sd = d.editSD, own = (sd && sd.value.trim()) || seriesDescOf(d), v = own && sd && sd.value.trim() ? own : own ? own + ' reformat' : '';
+          const sd = d.editSD, typed = exp.on && sd && sd.value.trim(), own = typed || seriesDescOf(d), v = typed ? own : own ? own + (exp.on ? ' reformat' : '') : '';
           if (v && dk.fi.value !== v) dk.fi.value = v;
         }
       }
@@ -4390,17 +4429,30 @@
     }
     // No text on exported images: no text overlays (patient details) and no
     // annotations, and the options are not offered.
-    const NOTEXT = ['checkOverlay', 'checkAnomize', 'checkAnnotation'];
+    const NOTEXT = ['checkOverlay', 'checkAnomize', 'checkAnnotation', 'editHeader', 'editFooter'];
     function expNoText(d) {
-      const P = d.exportParams;
       for (const k of NOTEXT) {
         const c = d[k];
         if (!c) continue;
         const r = c.closest && c.closest('.row_Dialog_IV');
         if (r) r.classList.add('vt-row-off', 'vt-notext');
-        if (k !== 'checkAnomize' && quiet(() => d.getChecked(c))) quiet(() => d.setChecked(c, false));
+        if ((k === 'checkOverlay' || k === 'checkAnnotation') && quiet(() => d.getChecked(c))) quiet(() => d.setChecked(c, false));
       }
-      if (P) { P.showTextOverlays = false; P.showAnnotations = false; }
+      expForce(d, false);
+    }
+    // What is exported: no text overlays and no annotations. Downloads
+    // (pictures, PDF, video) are also anonymised, as the patient's name is
+    // drawn even with the text overlays off, and get no PDF or video header
+    // or footer. Never Save to PACS or a direct (film or paper) print:
+    // anonymising it would strip the
+    // patient from the saved series (it keeps the user's own setting).
+    // Those three only as the viewer reads the dialog to export (full):
+    // set earlier, the dialog would show them as the user's own.
+    function expForce(d, full) {
+      const P = d.exportParams, T = NS().ExportType;
+      if (!P) return;
+      P.showTextOverlays = false; P.showAnnotations = false;
+      if (full && T && T.Save !== undefined && P.expType !== T.Save && (T.DirectPrint === undefined || P.expType !== T.DirectPrint)) { P.anonymize = true; P.header = ''; P.footer = ''; }
     }
     // The export button's caption (its first piece of text), or back to the
     // viewer's own.

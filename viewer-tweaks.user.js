@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.42.0
+// @version      0.42.1
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -4168,11 +4168,11 @@
       // Printing names no download: a name set by an earlier Export press
       // is dropped.
       const pr = P.onBtnPrint;
-      if (typeof pr === 'function') P.onBtnPrint = function () { exp.fileName = null; return pr.apply(this, arguments); };
+      if (typeof pr === 'function') P.onBtnPrint = function () { exp.fileName = null; this.__vtPressed = Date.now(); return pr.apply(this, arguments); };
       const f = P.onBtnExport;
       if (typeof f === 'function') {
         P.onBtnExport = function () {
-          if (enabled) quiet(() => expNoText(this));
+          if (enabled) { this.__vtPressed = Date.now(); quiet(() => expNoText(this)); }
           const mine = this === exp.dlg && expSync();
           // The name the download is saved under (any type other than
           // Save to PACS); every press sets it or clears it.
@@ -4225,6 +4225,7 @@
       if (!V) return;
       try { patchExport(V); } catch (e) { /* not loaded yet */ }
       try { patchFileName(V); } catch (e) { /* not loaded yet */ }
+      if (!enabled) dockOff();
       const on = expSync();
       // A 2x2 not ready as the dialog opened: the preview starts once it is
       // (the view exported from is put back as it was first).
@@ -4241,7 +4242,7 @@
       const open = dockOpen(exp.dlg);
       document.documentElement.classList.toggle('vt-dock-on', open);
       if (open) {
-        try { dockBuild(exp.dlg); dockFill(exp.dlg); } catch (e) { console.warn('Viewer tweaks: export panel', e); }
+        try { dockBuild(exp.dlg); if (enabled) dockFill(exp.dlg); } catch (e) { console.warn('Viewer tweaks: export panel', e); }
         if (!exp.dockRaf) exp.dockRaf = requestAnimationFrame(dockPlace);
       }
     }
@@ -4271,6 +4272,24 @@
       if (!br) { const div = quiet(() => d.tvm.getTileView().getTileViewportDiv()); br = div && div.getBoundingClientRect(); }
       return br && br.width ? br : null;
     }
+    // Closed as by the viewer's Cancel.
+    const dockShown = (d) => { const m = d && d.modalDiv; return !!(m && m.isConnected && m.style.display !== 'none'); };
+    function dockClose(d) {
+      if (d.btnCancel) quiet(() => d.btnCancel.click());
+      if (dockShown(d)) quiet(() => d.close());
+    }
+    // Switched off with the dialog open as the script's panel: it closes
+    // (the viewer makes a new dialog each time, so the next one is its
+    // own). Not while an export or print just pressed is being taken: the viewer
+    // closes it then, and a refused one is closed here a moment later.
+    function dockOff() {
+      const d = exp.dlg;
+      if (!d || !d.__vtDock || !dockShown(d) || (d.__vtShut || 0) >= 3) return;
+      const ago = Date.now() - (d.__vtPressed || 0), V = NS();
+      if (ago < 1000 || (ago < 60000 && quiet(() => V.ActionExport.isExpPrepInProgress))) return;
+      d.__vtShut = (d.__vtShut || 0) + 1;
+      dockClose(d);
+    }
     const dockKey = (d) => { const r = dockRect(d); return r ? [r.left, r.top, r.width, r.height].map(Math.round).join() : ''; };
     function dockBuild(d) {
       if (d.__vtDock) return d.__vtDock;
@@ -4279,11 +4298,7 @@
       h.className = 'vt-dock-h'; a.className = 'vt-dock-a'; b.className = 'vt-dock-b';
       // What is exported, and Close (in place of Cancel).
       h.innerHTML = '<span class="vt-sum"><b>Reformats:</b><span class="vt-sum-t"></span></span><button type="button" class="vt-x" title="Close">✕</button>';
-      h.querySelector('.vt-x').addEventListener('click', () => {
-        if (d.btnCancel) quiet(() => d.btnCancel.click());
-        const m = d.modalDiv;
-        if (m && m.isConnected && m.style.display !== 'none') quiet(() => d.close());
-      });
+      h.querySelector('.vt-x').addEventListener('click', () => dockClose(d));
       const dd = box.querySelector('#exportOptions_DD_IV');
       const ddCell = dd && (dd.closest('.cell_Dialog_IV') || dd);
       const lab = document.createElement('span');
@@ -4671,10 +4686,11 @@
     // On or off, from the avocado or its menu (or Alt+Shift+M).
     mprHooks.push((on) => {
       if (on === enabled) return;
-      if (enabled) { endDrag(); resetAll(); clearAll(); }
+      // (the export panel first, so the views go back as they were)
+      if (enabled) { dockOff(); quiet(expSync); endDrag(); resetAll(); clearAll(); }
       enabled = on; failures = 0; pausedUntil = 0;
       // Off: the four tiles back to the viewer's equal layout.
-      if (!enabled) { dropSplit(new Set()); for (const c of document.querySelectorAll('.vt-four')) c.remove(); exp.fileName = null; single = null; came = null; }
+      if (!enabled) { dropSplit(new Set()); for (const c of document.querySelectorAll('.vt-four')) c.remove(); exp.fileName = null; single = null; came = null; quiet(expTick); clearTimeout(exp.openT); document.documentElement.classList.remove('vt-exp-opening'); }
     });
     window.addEventListener('keydown', (e) => {
       if (!(e.altKey && e.shiftKey && (e.code === 'KeyM')) || e.repeat) return;

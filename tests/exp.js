@@ -100,4 +100,23 @@ const sc=async()=>p.evaluate(()=>{const f=window.__tvms[2].getTileModel().render
 const s0=await sc();await p.evaluate(()=>{const f=window.__tvms[2].getTileModel().render;f.updateSlabPosition(f.getSlabPosition()+10)});await p.waitForTimeout(500);const s1=await sc();
 console.log('fourth scrolled',JSON.stringify(s0),JSON.stringify(s1));
 if(s1.four!==s0.four+10||Math.abs(s1.ax-s0.ax)!==10)errs.push('scrolling the fourth view should stay, and move the plane it shows');
+// Switched off with the dialog open: it closes as by Cancel, nothing of the
+// script stays, and the next dialog is left alone; on again, the panel is back.
+const openDlg=()=>p.evaluate(()=>{const d=new (window.vendor.app.viewer.ExportDlg)();window.__cx=0;d.btnCancel.onclick=()=>{window.__cx++;d.modalDiv.style.display='none'};d.show()});
+const off=()=>p.evaluate(()=>{const d=window.__dlg;return{open:d.modalDiv.style.display!=='none',cancels:window.__cx,dock:d.dlgDiv.classList.contains('vt-dock'),cls:[...document.documentElement.classList].filter(c=>/^vt-(exp|dock)/.test(c)).join(),svgs:document.querySelectorAll('.vt-exp-svg').length}});
+await openDlg();await p.waitForTimeout(500);let o=await off();if(!o.open||!o.dock)errs.push('panel should be docked before switching off '+JSON.stringify(o));
+await p.evaluate(()=>document.activeElement&&document.activeElement.blur());await p.keyboard.press('Alt+Shift+KeyM');await p.waitForTimeout(500);o=await off();console.log('off with the panel open',JSON.stringify(o));
+if(o.open||o.cancels!==1||o.cls||o.svgs)errs.push('switching off should close the export panel and leave nothing');
+await openDlg();await p.waitForTimeout(500);o=await off();console.log('next dialog, off',JSON.stringify(o));if(!o.open||o.dock||o.cls||o.cancels)errs.push('a dialog opened while off should be left alone');
+await p.evaluate(()=>window.__dlg.btnCancel.click());await p.keyboard.press('Alt+Shift+KeyM');await p.waitForTimeout(500);
+await openDlg();await p.waitForTimeout(500);o=await off();if(!o.open||!o.dock)errs.push('panel should be back when on again');
+// An export just pressed is not cancelled; refused, the panel closes after it.
+await p.evaluate(()=>{window.vendor.app.viewer.ActionExport={isExpPrepInProgress:true};window.__dlg.onBtnExport()});await p.keyboard.press('Alt+Shift+KeyM');await p.waitForTimeout(1500);o=await off();if(!o.open||o.cancels)errs.push('an export being prepared should not be cancelled '+JSON.stringify(o));
+await p.evaluate(()=>{window.vendor.app.viewer.ActionExport.isExpPrepInProgress=false});await p.waitForTimeout(600);o=await off();console.log('after a refused export',JSON.stringify(o));if(o.open||o.cls||o.cancels!==1)errs.push('a refused export should leave the panel closed once off');
+// The same with the viewer not saying it is preparing: held for a second.
+await p.keyboard.press('Alt+Shift+KeyM');await p.waitForTimeout(400);await openDlg();await p.waitForTimeout(500);await p.evaluate(()=>window.__dlg.onBtnExport());await p.keyboard.press('Alt+Shift+KeyM');await p.waitForTimeout(350);o=await off();if(!o.open||o.cancels)errs.push('an export just pressed should be left for a second '+JSON.stringify(o));
+await p.waitForTimeout(1200);o=await off();if(o.open||o.cancels!==1)errs.push('then the panel should close '+JSON.stringify(o));
+// Off and on again at once: closed, and the next dialog is the panel.
+await p.keyboard.press('Alt+Shift+KeyM');await p.waitForTimeout(400);await openDlg();await p.waitForTimeout(500);await p.keyboard.press('Alt+Shift+KeyM');await p.keyboard.press('Alt+Shift+KeyM');await p.waitForTimeout(500);o=await off();if(o.open||o.cls)errs.push('off and on at once should close the panel '+JSON.stringify(o));
+await openDlg();await p.waitForTimeout(500);o=await off();if(!o.dock)errs.push('the next dialog should be the panel again');
 console.log(errs.length?'FAIL\n'+errs.join('\n'):'PASS');await b.close();process.exit(errs.length?1:0);})();

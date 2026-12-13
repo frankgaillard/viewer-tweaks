@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.42.1
+// @version      0.43.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -110,10 +110,39 @@
     iconSheet.media = want('icons') ? 'all' : 'not all';
   };
   syncIcons();
+  // The patient's name and the study date: larger and brighter than the
+  // viewer's own, in every view, and never dimmed or shrunk with the rest
+  // of the image text (Frank, 2026-12-13: so a wrong patient or a wrong
+  // study is harder to miss). On whenever the avocado is on, whatever is
+  // ticked. The fields are picked by the name the viewer marks them with;
+  // their values are never read.
+  const ID_FIELDS = ['patientFullName_DB', 'date', 'studyDate', 'acquisitionDate', 'DICOMTAG_0008_0020'];
+  const ID_SEL = ID_FIELDS.map((f) => `[data-sourcetype="${f}"]`).join(', ');
+  // Size: 1.3 times the text it sits in, measured where the viewer sets it
+  // (a registered length is worked out where it is set, not where it is
+  // used, so shrinking the rest of the text leaves this alone).
+  // Without it (not expected in Edge or Chrome 111 and later) the size is
+  // simply 1.3 times the text around it, so a little smaller while shrunk.
+  const idfsOk = (() => {
+    try { CSS.registerProperty({ name: '--vt-idfs', syntax: '<length>', inherits: true, initialValue: '0px' }); return true; }
+    catch (e) { return !!e && e.name === 'InvalidModificationError'; } // already registered
+  })();
+  let idSheet = null;
+  const idOn = () => prefs.on && (prefs.skin || prefs.mpr || prefs.icons); // as the avocado's own "on" (FEATURES)
+  const syncId = () => {
+    if (!idSheet) idSheet = addStyle(`.TileView_IV > .Layer_TO_IV { --vt-idfs: 1.3em; }
+      .TileView_IV > .Layer_TO_IV :is(${ID_SEL}) {
+        font-size: ${idfsOk ? 'var(--vt-idfs)' : '1.3em'} !important; font-weight: 600 !important;
+        color: #F4F7FB !important; opacity: 1 !important;
+      }`);
+    idSheet.media = idOn() ? 'all' : 'not all';
+  };
+  syncId();
   // Put every feature in the state the preferences ask for.
   function applyPrefs() {
     savePrefs();
     syncIcons();
+    syncId();
     if (skinOn !== want('skin')) setSkin(want('skin'));
     markQuiet();
     markMpr();
@@ -662,12 +691,25 @@
   // full size and brightness, and the parts the viewer lets you click get
   // a dotted underline. Only size, opacity, underline and a faint hover
   // fill change here; the text colour is set with the rest of the look.
+  // The patient's name and the study date are left out (they keep their
+  // own size and full brightness, above), so the dimming is on each piece
+  // of text around them rather than on the whole layer. It reaches three
+  // levels down (region, line, piece); bare text sitting directly in the
+  // name's or date's own line stays bright with them.
+  const DIM = [
+    `.TileView_IV > .Layer_TO_IV > :not([class*="Region_TO_IV"])`,
+    `.TileView_IV > .Layer_TO_IV > [class*="Region_TO_IV"] > :not(${ID_SEL}):not(:has(${ID_SEL}))`,
+    `.TileView_IV > .Layer_TO_IV > [class*="Region_TO_IV"] > :has(${ID_SEL}) > :not(${ID_SEL}):not(:has(${ID_SEL}))`
+  ];
+  const DIM_OV = DIM.map((x) => x.replace('.TileView_IV >', '.TileView_IV[data-vt-ov] >')).join(', ');
   skinStyle(`
-    .TileView_IV > .Layer_TO_IV {
-      font-size: 82% !important; opacity: 0.45;
-      transition: opacity 140ms ease;
-    }
-    .TileView_IV[data-vt-ov] > .Layer_TO_IV { font-size: 100% !important; opacity: 1; }
+    .TileView_IV > .Layer_TO_IV { font-size: 82% !important; }
+    /* Name and date at the normal size, not the shrunk one. */
+    .TileView_IV > .Layer_TO_IV { --vt-idfs: inherit !important; }
+    .TileView_IV { --vt-idfs: 1.3em; }
+    ${DIM.join(', ')} { opacity: 0.45; transition: opacity 140ms ease; }
+    .TileView_IV[data-vt-ov] > .Layer_TO_IV { font-size: 100% !important; }
+    ${DIM_OV} { opacity: 1; }
     .TileView_IV[data-vt-ov] .PointerEnabledLine_TO_IV .Activatable_TO_IV {
       text-decoration: underline dotted rgba(127, 176, 255, 0.75);
       text-underline-offset: 3px; border-radius: 3px; cursor: pointer;
@@ -704,10 +746,11 @@
     .Slider_Container_IV:is(:hover, :focus-within, :active) :is(.Slider_Label_IV, .Slider_ThicknessInfo_IV, .Slider_Toggle_Button_IV, .Slider_Trim_Marker_IV, .Slider_Thumb_CP_IV) { opacity: 1; }
     .TileView_IV .TLRegion_TO_IV, .TileView_IV .LCRegion_TO_IV,
     .TileView_IV .BLRegion_TO_IV .Line_TO_IV { transition: opacity 160ms ease; }
-    [id^="FrameView"]:has(> .Slider_Container_IV:hover) .TLRegion_TO_IV,
-    [id^="FrameView"]:has(> .Slider_Container_IV:hover) .LCRegion_TO_IV,
-    [id^="FrameView"]:has(> .Slider_Container_IV:hover) .BLRegion_TO_IV .Line_TO_IV:not(:has([data-sourcetype="Page"])) {
-      opacity: 0;
+    :root [id^="FrameView"]:has(> .Slider_Container_IV:hover) :is(.TLRegion_TO_IV, .LCRegion_TO_IV):not(:has(${ID_SEL})),
+    :root [id^="FrameView"]:has(> .Slider_Container_IV:hover) :is(.TLRegion_TO_IV, .LCRegion_TO_IV):has(${ID_SEL}) > :not(${ID_SEL}):not(:has(${ID_SEL})),
+    :root [id^="FrameView"]:has(> .Slider_Container_IV:hover) :is(.TLRegion_TO_IV, .LCRegion_TO_IV) > :has(${ID_SEL}) > :not(${ID_SEL}):not(:has(${ID_SEL})),
+    :root [id^="FrameView"]:has(> .Slider_Container_IV:hover) .BLRegion_TO_IV .Line_TO_IV:not(:has([data-sourcetype="Page"])):not(:has(${ID_SEL})) {
+      opacity: 0 !important; /* (:root: weighs more than the Understated-off rule) */
     }
   `);
 
@@ -803,7 +846,8 @@
       #Base0_TB_LM .btn_IV, #Base0_TB_LM .form-control_IV,
       #SLG_SNA .itemRow, ul.dropdown-context > li, .Activatable_TO_IV,
       .TileView_IV .TLRegion_TO_IV, .TileView_IV .LCRegion_TO_IV,
-      .TileView_IV .BLRegion_TO_IV .Line_TO_IV { transition: none !important; }
+      .TileView_IV .BLRegion_TO_IV .Line_TO_IV,
+      .TileView_IV > .Layer_TO_IV > *, .TileView_IV > .Layer_TO_IV > * > *, .TileView_IV > .Layer_TO_IV > * > * > * { transition: none !important; }
     }
   `);
 
@@ -856,6 +900,7 @@
     @media (prefers-reduced-motion: reduce) { [data-vt-hdr], [data-vt-grp], [data-vt-tray], .TileView_IV .BLRegion_TO_IV { transition: none !important; } }
     /* Understated text off: full size and brightness, no growing. */
     html.vt-loud .TileView_IV > .Layer_TO_IV { font-size: 100% !important; opacity: 1 !important; }
+    html.vt-loud :is(${DIM.join(', ')}) { opacity: 1; }
     html.vt-loud .TileView_IV .Layer_TO_IV .TLRegion_TO_IV[data-vt-grp] { font-size: 100% !important; }
     html.vt-loud :is([data-vt-hdr], [data-vt-grp], [data-vt-tray]) { scale: 1 !important; }
   `);

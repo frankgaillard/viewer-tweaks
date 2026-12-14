@@ -21,6 +21,10 @@ const a=await st();console.log('rest',JSON.stringify(a));
 await p.mouse.move(470,470);await p.waitForTimeout(300);const n=await st();console.log('near flag',JSON.stringify(n));
 await p.mouse.move(460,845);await p.waitForTimeout(300);const m=await st();console.log('near tray',JSON.stringify(m));
 await p.mouse.move(700,650);await p.waitForTimeout(300);const f=await st();console.log('away',JSON.stringify(f));
+// Beside the text under the flag (well away from the flag itself): that block grows too, as the other blocks do near their own text.
+await p.mouse.move(690,500);await p.waitForTimeout(400);const bt=await st();console.log('beside top-left text',JSON.stringify({gH:bt.gH,tlScale:bt.tlScale}));
+if(!(parseFloat(bt.gH)>=0.5))errs.push('top-left block did not grow near its own text: '+bt.gH);
+await p.mouse.move(700,650);await p.waitForTimeout(300);
 const rebuilt=await p.evaluate(()=>new Promise((res)=>{const old=document.querySelector('#ct .TLRegion_TO_IV');const n=document.createElement('div');n.className='TLRegion_TO_IV';n.style.cssText='position:absolute;left:5px;top:17px;width:200px;height:40px';n.textContent='x';old.replaceWith(n);
 requestAnimationFrame(()=>{const h=Math.max(...['.Icon_SD_IV','.Text_FI_IV','.fmsicons'].map((s)=>document.querySelector('#hd '+s).getBoundingClientRect().bottom));res({gap:Math.round(n.getBoundingClientRect().top-h),grp:n.hasAttribute('data-vt-grp')});});}));
 console.log('rebuilt text, next frame',JSON.stringify(rebuilt));

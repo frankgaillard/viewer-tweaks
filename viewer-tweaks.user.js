@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.44.1
+// @version      0.44.2
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.44.1';
+  const VERSION = '0.44.2';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -1087,9 +1087,11 @@
         const tl = t.el.querySelector('.Layer_TO_IV > .TLRegion_TO_IV'), rt = tl && box(tl);
         const els = rt ? [...items, tl] : items.slice();
         if (rt) { marked.add(tl); if (!tl.hasAttribute('data-vt-grp')) tl.setAttribute('data-vt-grp', ''); }
-        // (Only the header counts for nearness: text further down should not
-        // move under a mouse reading or clicking it.)
-        next.push({ els, hit: items });
+        // Nearness counts the header and the text under it, as every other
+        // block counts its own text (Frank, 2026-12-15: it grew fully only
+        // over the flag, so its text was hard to bring up). Over the text it
+        // is fully grown, so it holds still while read or clicked.
+        next.push({ els, hit: rt ? [...items, tl] : items });
         if (els.some(grown)) { if (rt) ask(tl, null); continue; }
         // Each item where it would be with no extra move: its box, and the
         // part that shows (the view-type icon's box is taller than its icon).

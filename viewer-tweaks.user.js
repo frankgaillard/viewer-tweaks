@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.43.3
+// @version      0.43.4
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.43.3';
+  const VERSION = '0.43.4';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -4211,24 +4211,37 @@
         return f.n + (i > 0 ? out.slice(i) : '');
       };
     }
-    // In plain (2D) views the server draws the image text, and the request
-    // for each exported image asks for it whatever the dialog says, with a
-    // page number ("Page 3 of 50", "IM 3 SE 2" even with the text overlays
-    // and anonymise set). A download with the text overlays off asks for
-    // none, as the viewer's own print does. Not Save to PACS or a direct
-    // print.
+    // Downloads carry no image text. The viewer writes each image's corner
+    // text into the export's annotation layer, and with the text overlays
+    // off only hides it: some lines (page and image numbers, before 0.42.0
+    // the name) still came out. A download with the overlays off skips that
+    // step. Where the server draws the text instead, the request asks for it
+    // whatever the dialog says, so that is switched off too. Not Save to
+    // PACS or a direct print. (With the script on, downloads always have the
+    // overlays off, so settings without the flag count as off.)
+    const noTextDownload = (V, ep) => {
+      if (!enabled || !ep || ep.showTextOverlays === true || ep.isPrint) return false;
+      const T = V.ExportType || {};
+      return [T.JPEG, T.PNG, T.PDF, T.MPEG, T.AVI].includes(ep.expType);
+    };
+    function patchLayerText(V) {
+      const P = V.GSPSExporter && V.GSPSExporter.prototype;
+      if (!P || Object.prototype.hasOwnProperty.call(P, '__vtTxtLayer') || typeof P.createTextoverlayGsps !== 'function') return;
+      P.__vtTxtLayer = true;
+      const c = P.createTextoverlayGsps;
+      P.createTextoverlayGsps = function (tvm, vt, ep) {
+        if (noTextDownload(V, ep)) return;
+        return c.apply(this, arguments);
+      };
+    }
     function patchImageText(V) {
       const P = V.ImageExporter && V.ImageExporter.prototype;
-      if (!P || P.__vtTxt || typeof P.buildImageJson !== 'function') return;
-      P.__vtTxt = true;
+      if (!P || Object.prototype.hasOwnProperty.call(P, '__vtTxtImg') || typeof P.buildImageJson !== 'function') return;
+      P.__vtTxtImg = true;
       const b = P.buildImageJson;
       P.buildImageJson = function (img, tvm, vt, ep) {
         const out = b.apply(this, arguments);
-        if (!enabled || !ep || ep.showTextOverlays === true || ep.isPrint) return out;
-        const T = V.ExportType || {};
-        if (![T.JPEG, T.PNG, T.PDF, T.MPEG, T.AVI].includes(ep.expType)) return out;
-        // (with the script on, downloads always have the overlays off, so a
-        // request without the flag counts as off)
+        if (!noTextDownload(V, ep)) return out;
         for (const r of [out, out && out.fusionOverlay]) {
           const f = r && r.filtering;
           if (!f || typeof f !== 'object') continue;
@@ -4347,6 +4360,7 @@
       try { patchExport(V); } catch (e) { /* not loaded yet */ }
       try { patchFileName(V); } catch (e) { /* not loaded yet */ }
       try { patchImageText(V); } catch (e) { /* not loaded yet */ }
+      try { patchLayerText(V); } catch (e) { /* not loaded yet */ }
       if (!enabled) dockOff();
       const on = expSync();
       // A 2x2 not ready as the dialog opened: the preview starts once it is

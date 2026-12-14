@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.43.1
+// @version      0.43.2
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -4209,6 +4209,32 @@
         return f.n + (i > 0 ? out.slice(i) : '');
       };
     }
+    // In plain (2D) views the server draws the image text, and the request
+    // for each exported image asks for it whatever the dialog says, with a
+    // page number ("Page 3 of 50", "IM 3 SE 2" even with the text overlays
+    // and anonymise set). A download with the text overlays off asks for
+    // none, as the viewer's own print does. Not Save to PACS or a direct
+    // print.
+    function patchImageText(V) {
+      const P = V.ImageExporter && V.ImageExporter.prototype;
+      if (!P || P.__vtTxt || typeof P.buildImageJson !== 'function') return;
+      P.__vtTxt = true;
+      const b = P.buildImageJson;
+      P.buildImageJson = function (img, tvm, vt, ep) {
+        const out = b.apply(this, arguments);
+        if (!enabled || !ep || ep.showTextOverlays === true || ep.isPrint) return out;
+        const T = V.ExportType || {};
+        if (![T.JPEG, T.PNG, T.PDF, T.MPEG, T.AVI].includes(ep.expType)) return out;
+        // (with the script on, downloads always have the overlays off, so a
+        // request without the flag counts as off)
+        for (const r of [out, out && out.fusionOverlay]) {
+          const f = r && r.filtering;
+          if (!f || typeof f !== 'object') continue;
+          quiet(() => { f.textoverlays = false; delete f.page; delete f.pageSize; });
+        }
+        return out;
+      };
+    }
     function patchExport(V) {
       const P = V.ExportDlg && V.ExportDlg.prototype;
       if (!P || P.__vtExp) return;
@@ -4318,6 +4344,7 @@
       if (!V) return;
       try { patchExport(V); } catch (e) { /* not loaded yet */ }
       try { patchFileName(V); } catch (e) { /* not loaded yet */ }
+      try { patchImageText(V); } catch (e) { /* not loaded yet */ }
       if (!enabled) dockOff();
       const on = expSync();
       // A 2x2 not ready as the dialog opened: the preview starts once it is

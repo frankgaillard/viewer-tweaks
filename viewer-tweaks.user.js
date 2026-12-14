@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.43.0
+// @version      0.43.1
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -143,6 +143,8 @@
     savePrefs();
     syncIcons();
     syncId();
+    // (Understated text off or on: no block left grown from before.)
+    for (const el of document.querySelectorAll('.Layer_TO_IV > [class*="Region_TO_IV"]:not([data-vt-grp])')) el.style.removeProperty('--vt-g');
     if (skinOn !== want('skin')) setSkin(want('skin'));
     markQuiet();
     markMpr();
@@ -701,15 +703,34 @@
     `.TileView_IV > .Layer_TO_IV > [class*="Region_TO_IV"] > :not(${ID_SEL}):not(:has(${ID_SEL}))`,
     `.TileView_IV > .Layer_TO_IV > [class*="Region_TO_IV"] > :has(${ID_SEL}) > :not(${ID_SEL}):not(:has(${ID_SEL}))`
   ];
-  const DIM_OV = DIM.map((x) => x.replace('.TileView_IV >', '.TileView_IV[data-vt-ov] >')).join(', ');
+  // Every block of text shrinks and grows as a whole, about its own corner,
+  // by how near the mouse is to it (--vt-g, 0 to 1, set below from
+  // positions only), as the block under the flag does: no jump in size.
+  // (The top-left block is measured to place it under the flag, so it is
+  // never scaled before it joins the flag's block: by size instead.)
+  const REG = `.TileView_IV > .Layer_TO_IV > [class*="Region_TO_IV"]:not(.TLRegion_TO_IV)`;
+  const TL1 = `.TileView_IV > .Layer_TO_IV > .TLRegion_TO_IV:not([data-vt-grp])`;
   skinStyle(`
-    .TileView_IV > .Layer_TO_IV { font-size: 82% !important; }
-    /* Name and date at the normal size, not the shrunk one. */
+    /* The text at the view's own size; each block is shrunk as a whole. */
+    .TileView_IV > .Layer_TO_IV { font-size: 100% !important; }
+    /* Name and date at 1.3 times the normal size, not the shrunk one. */
     .TileView_IV > .Layer_TO_IV { --vt-idfs: inherit !important; }
     .TileView_IV { --vt-idfs: 1.3em; }
-    ${DIM.join(', ')} { opacity: 0.45; transition: opacity 140ms ease; }
-    .TileView_IV[data-vt-ov] > .Layer_TO_IV { font-size: 100% !important; }
-    ${DIM_OV} { opacity: 1; }
+    ${REG} { scale: calc(0.82 + 0.18 * var(--vt-g, 0)); transition: scale 120ms ease, opacity 160ms ease !important; }
+    .TileView_IV > .Layer_TO_IV > :where([class*="Region_TO_IV"]:not([data-vt-grp])) { transform-origin: left top !important; }
+    .TileView_IV > .Layer_TO_IV > .TRRegion_TO_IV { transform-origin: right top !important; }
+    .TileView_IV > .Layer_TO_IV > :is(.BLRegion_TO_IV, .LCRegion_TO_IV) { transform-origin: left bottom !important; }
+    .TileView_IV > .Layer_TO_IV > :is(.BRRegion_TO_IV, .RCRegion_TO_IV, .BCRegion_TO_IV) { transform-origin: right bottom !important; }
+    .TileView_IV > .Layer_TO_IV > .TCRegion_TO_IV { transform-origin: center top !important; }
+    .TileView_IV > .Layer_TO_IV > .BCRegion_TO_IV { transform-origin: center bottom !important; }
+    .TileView_IV > .Layer_TO_IV > .LCRegion_TO_IV { transform-origin: left center !important; }
+    .TileView_IV > .Layer_TO_IV > .RCRegion_TO_IV { transform-origin: right center !important; }
+    ${TL1} { font-size: calc(100% * (0.82 + 0.18 * var(--vt-g, 0))) !important; transition: font-size 120ms ease, opacity 160ms ease !important; }
+    /* (inside a shrunk block the name and date are drawn larger to match) */
+    ${REG} :is(${ID_SEL}) { font-size: calc(var(--vt-idfs) / 0.82) !important; }
+    ${DIM.join(', ')} { opacity: calc(0.45 + 0.55 * var(--vt-g, 0)); transition: opacity 120ms ease; }
+    /* (any text outside the blocks: bright while the mouse is on the view's text) */
+    .TileView_IV[data-vt-ov] > .Layer_TO_IV > :not([class*="Region_TO_IV"]) { opacity: 1; }
     .TileView_IV[data-vt-ov] .PointerEnabledLine_TO_IV .Activatable_TO_IV {
       text-decoration: underline dotted rgba(127, 176, 255, 0.75);
       text-underline-offset: 3px; border-radius: 3px; cursor: pointer;
@@ -894,13 +915,16 @@
     .TileView_IV .LinkIcons_IR_IV > .AutoIScroll_Icon_IR_IV { background-color: rgba(91, 155, 255, 0.45) !important; }
     /* The text under the flag keeps one size; it grows with the block. */
     .TileView_IV .Layer_TO_IV .TLRegion_TO_IV[data-vt-grp] { font-size: 82% !important; }
-    .TileView_IV:not([data-vt-ov]) .Layer_TO_IV .TLRegion_TO_IV[data-vt-grp] { font-size: 100% !important; }
     [data-vt-tray] { translate: 5px -5px; scale: calc(1 + 0.45 * var(--vt-g, 0)); transform-origin: left bottom !important;
       transition: scale 120ms ease !important; border-radius: 5px !important; clip-path: inset(0 round 5px); }
-    @media (prefers-reduced-motion: reduce) { [data-vt-hdr], [data-vt-grp], [data-vt-tray], .TileView_IV .BLRegion_TO_IV { transition: none !important; } }
+    @media (prefers-reduced-motion: reduce) { [data-vt-hdr], [data-vt-grp], [data-vt-tray], .TileView_IV .BLRegion_TO_IV,
+      :root:root .TileView_IV > .Layer_TO_IV > [class*="Region_TO_IV"] { transition: none !important; } }
     /* Understated text off: full size and brightness, no growing. */
     html.vt-loud .TileView_IV > .Layer_TO_IV { font-size: 100% !important; opacity: 1 !important; }
     html.vt-loud :is(${DIM.join(', ')}) { opacity: 1; }
+    html.vt-loud ${REG} { scale: 1 !important; }
+    html.vt-loud ${TL1} { font-size: 100% !important; }
+    html.vt-loud ${REG} :is(${ID_SEL}) { font-size: var(--vt-idfs) !important; }
     html.vt-loud .TileView_IV .Layer_TO_IV .TLRegion_TO_IV[data-vt-grp] { font-size: 100% !important; }
     html.vt-loud :is([data-vt-hdr], [data-vt-grp], [data-vt-tray]) { scale: 1 !important; }
   `);
@@ -1050,7 +1074,8 @@
         if (grown(tray)) { ask(bl, null); continue; }
         // (The text moves up, so its shift is negative.)
         const bottom = rb.bottom - shiftOf(bl)[1];
-        ask(bl, [0, r.left < rb.right ? -Math.min(60, Math.max(0, Math.ceil(bottom + 4 - r.top))) : 0]);
+        // (Against its full width: the block shrinks and grows with the mouse.)
+        ask(bl, [0, r.left < rb.left + bl.offsetWidth ? -Math.min(60, Math.max(0, Math.ceil(bottom + 4 - r.top))) : 0]);
       }
       for (const el of document.querySelectorAll('[data-vt-hdr], [data-vt-tray], [data-vt-grp]')) if (!marked.has(el)) unmark(el);
       parts = next;
@@ -1367,8 +1392,31 @@
   // is a marker attribute on the view.
   let ovTile = null, ovX = 0, ovY = 0, ovIn = null, ovRaf = 0;
   const OV_PAD = 6;
+  // Each block of text (other than the one under the flag, which has its
+  // own) gets --vt-g from the mouse's distance to it, as the flag's block
+  // does: full at 10 px or nearer, none beyond 60 px. Unchanged while a
+  // mouse button is held.
+  const grown = new Set();
+  let ovBtn = 0;
+  function regionsNear() {
+    if (ovBtn) return;
+    const keep = new Set();
+    if (skinOn && prefs.quiet && ovIn && ovIn.isConnected) {
+      for (const s of ovIn.querySelectorAll(':scope > .Layer_TO_IV > [class*="Region_TO_IV"]:not([data-vt-grp])')) {
+        const r = s.getBoundingClientRect();
+        if (!r.width) continue;
+        const dx = Math.max(r.left - ovX, 0, ovX - r.right), dy = Math.max(r.top - ovY, 0, ovY - r.bottom);
+        const g = Math.round(Math.max(0, Math.min(1, (60 - Math.hypot(dx, dy)) / 50)) * 10) / 10;
+        if (g > 0) { keep.add(s); if (s.style.getPropertyValue('--vt-g') !== String(g)) s.style.setProperty('--vt-g', String(g)); }
+      }
+    }
+    for (const s of grown) if (!keep.has(s) && !s.hasAttribute('data-vt-grp')) s.style.removeProperty('--vt-g');
+    grown.clear();
+    for (const s of keep) grown.add(s);
+  }
   function ovCheck() {
     ovRaf = 0;
+    regionsNear();
     let hit = null;
     if (skinOn && ovIn && ovIn.isConnected) {
       for (const s of ovIn.querySelectorAll(':scope > .Layer_TO_IV > [class*="Region_TO_IV"]')) {
@@ -1385,10 +1433,10 @@
   window.addEventListener('mousemove', (e) => {
     const t = e.target;
     ovIn = t && t.closest ? t.closest('.TileView_IV') : null;
-    ovX = e.clientX; ovY = e.clientY;
-    if (!ovRaf && (skinOn || ovTile)) ovRaf = requestAnimationFrame(ovCheck);
+    ovX = e.clientX; ovY = e.clientY; ovBtn = e.buttons;
+    if (!ovRaf && (skinOn || ovTile || grown.size)) ovRaf = requestAnimationFrame(ovCheck);
   }, { capture: true, passive: true });
-  const ovClear = () => { ovIn = null; if (!ovRaf) ovRaf = requestAnimationFrame(ovCheck); };
+  const ovClear = () => { ovIn = null; ovBtn = 0; if (!ovRaf) ovRaf = requestAnimationFrame(ovCheck); };
   window.addEventListener('mouseout', (e) => { if (!e.relatedTarget) ovClear(); }, { passive: true });
   window.addEventListener('blur', ovClear);
 

@@ -18,7 +18,8 @@ await p.evaluate(()=>{document.body.classList.add('Root_IV');const t=document.cr
  '</div></div>';document.body.appendChild(fv);});
 await p.addScriptTag({content:src});await p.waitForTimeout(1300);
 const st=()=>p.evaluate(()=>{const eff=(el)=>{let o=1;for(let e=el;e&&e.nodeType===1;e=e.parentElement)o*=+getComputedStyle(e).opacity;return Math.round(o*100)/100;};
- const g=(id)=>{const e=document.getElementById(id);return {fs:parseFloat(getComputedStyle(e).fontSize),op:eff(e),c:getComputedStyle(e).color};};
+ const sc=(el)=>{let k=1;for(let e=el;e&&e.nodeType===1;e=e.parentElement){const v=getComputedStyle(e).scale;if(v&&v!=='none')k*=parseFloat(v);}return k;};
+ const g=(id)=>{const e=document.getElementById(id);return {fs:Math.round(parseFloat(getComputedStyle(e).fontSize)*sc(e)*100)/100,op:eff(e),c:getComputedStyle(e).color};};
  return {name:g('v-name'),date:g('v-date'),label:g('lab-name'),time:g('v-time'),ser:g('v-ser'),ww:g('v-ww'),tile:parseFloat(getComputedStyle(document.getElementById('FrameView9_IV_Tile0')).fontSize),layer:parseFloat(getComputedStyle(document.querySelector('#FrameView9_IV_Tile0 > .Layer_TO_IV')).fontSize)};});
 const menu=async(k)=>{if(!await p.evaluate(()=>!!document.querySelector('#vt-prefs.vt-open')))await p.click('#vt-skin-more');for(const x of k)await p.click(`#vt-prefs label:has(input[data-k="${x}"])`);await p.keyboard.press('Escape');if(await p.evaluate(()=>!!document.querySelector('#vt-prefs.vt-open')))await p.click('#vt-skin-more');await p.waitForTimeout(450);};
 const fails=[];const near=(a,b)=>Math.abs(a-b)<0.3;
@@ -28,13 +29,24 @@ const expect=(name,s,{idfs,idop,otherop,otherfs,bright=true})=>{console.log(name
  for(const k of ['label','time','ser','ww']){if(s[k].op!==otherop)fails.push(`${name}: ${k} opacity ${s[k].op} want ${otherop}`);if(otherfs&&!near(s[k].fs,otherfs))fails.push(`${name}: ${k} size ${s[k].fs} want ${otherfs}`);}};
 // Understated on, mouse away: the rest small (82% of the tile's 12px) and dim; name and date 1.3 x 12px, bright.
 expect('quiet',await st(),{idfs:15.6,idop:1,otherop:0.45,otherfs:9.84});
-// Mouse over the text: the rest full size and bright; name and date unchanged.
-await p.evaluate(()=>document.getElementById('FrameView9_IV_Tile0').setAttribute('data-vt-ov',''));await p.waitForTimeout(250);
-expect('hover',await st(),{idfs:15.6,idop:1,otherop:1,otherfs:12});
+// Mouse on the top-right block: that block grows smoothly to full size and brightness
+// (name and date with it, by the same 1.22 as the block under the flag); the others stay small.
+{const r=await p.evaluate(()=>{const b=document.querySelector('#FrameView9_IV_Tile0 .TRRegion_TO_IV').getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2];});
+ await p.mouse.move(r[0],r[1]);await p.waitForTimeout(60);
+ {const s=await st();console.log('growing',JSON.stringify(s.time));if(!(s.time.fs>9.9&&s.time.fs<12))fails.push('TR did not grow gradually: '+s.time.fs);}
+ await p.waitForTimeout(300);
+ const s=await st();console.log('near TR',JSON.stringify(s));
+ if(!near(s.time.fs,12)||s.time.op!==1)fails.push('near TR: time '+JSON.stringify(s.time));
+ if(!near(s.date.fs,19.02)||s.date.op!==1)fails.push('near TR: date '+JSON.stringify(s.date));
+ if(!near(s.ser.fs,9.84)||s.ser.op!==0.45)fails.push('near TR: TL text grew '+JSON.stringify(s.ser));
+ if(!near(s.name.fs,15.6))fails.push('near TR: name '+JSON.stringify(s.name));
+ // 30 px away: part way.
+ await p.mouse.move(r[0],r[1]+45);await p.waitForTimeout(300);const h=await st();console.log('30px',JSON.stringify(h.time));
+ if(!(h.time.op>0.45&&h.time.op<1))fails.push('not part way at a distance: '+JSON.stringify(h.time));}
 // Stack slider open: the left text fades, except the name (and the Page line).
 await p.mouse.move(390,450);await p.waitForTimeout(250);
 {const s=await st();console.log('slider',JSON.stringify(s));if(s.name.op!==1)fails.push('slider: name faded');if(s.ser.op!==0)fails.push('slider: series line not faded '+s.ser.op);if(s.label.op!==0)fails.push('slider: name label not faded '+s.label.op);if(s.ww.op!==0)fails.push('slider: BL line not faded');}
-await p.mouse.move(100,100);await p.evaluate(()=>document.getElementById('FrameView9_IV_Tile0').removeAttribute('data-vt-ov'));await p.waitForTimeout(250);
+await p.mouse.move(100,100);await p.waitForTimeout(300);
 // Understated off: everything full size and bright; name and date still 1.3x.
 await menu(['quiet']);
 expect('loud',await st(),{idfs:15.6,idop:1,otherop:1,otherfs:12});

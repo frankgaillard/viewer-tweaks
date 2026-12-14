@@ -25,6 +25,8 @@ const gAt=async(x,y)=>{await p.mouse.move(x,y);await p.waitForTimeout(150);retur
 const gUp=await gAt(300,32),gIn=await gAt(300,90);console.log('bar above view',JSON.stringify(gUp),'inside',JSON.stringify(gIn));
 if(gUp.g!=='0'||!(parseFloat(gIn.g)>0))errs.push('slab bar should open out only with the mouse inside its view');
 const sl=()=>p.evaluate(()=>{const c=document.querySelector('.Slider_Container_IV');return {scale:getComputedStyle(c).scale,label:getComputedStyle(c.querySelector('.Slider_Label_IV')).opacity,thumbTop:Math.round(c.querySelector('.Slider_Thumb_IV').getBoundingClientRect().top),onTop:(()=>{const r=c.querySelector('.Slider_Thumb_IV').getBoundingClientRect();return document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===c.querySelector('.Slider_Thumb_IV');})()};});
-await p.mouse.move(650,30);await p.waitForTimeout(400);const s0=await sl();await p.mouse.move(38,330);await p.waitForTimeout(400);const s1=await sl();console.log('slider rest',JSON.stringify(s0),'hover',JSON.stringify(s1));
-if(s0.scale!=='0.6'||s0.label!=='0'||s1.scale!=='1'||s1.label!=='1'||!(s0.thumbTop>200)||!s0.onTop||!s1.onTop)errs.push('slider should be small with its knob shown at rest, full size on hover');
+await p.mouse.move(650,30);await p.waitForTimeout(400);const s0=await sl();await p.mouse.move(38,330);await p.waitForTimeout(60);const sm=await sl();await p.waitForTimeout(340);const s1=await sl();console.log('slider rest',JSON.stringify(s0),'growing',JSON.stringify(sm),'hover',JSON.stringify(s1));
+// Narrower only: the knob keeps its height as the slider grows, so it stays under the mouse.
+if(s0.thumbTop!==s1.thumbTop||sm.thumbTop!==s1.thumbTop)errs.push('knob moved up or down as the slider grew: '+[s0.thumbTop,sm.thumbTop,s1.thumbTop]);
+if(s0.scale!=='0.6 1'||s0.label!=='0'||s1.scale!=='1'||s1.label!=='1'||!(s0.thumbTop>200)||!s0.onTop||!s1.onTop)errs.push('slider should be small with its knob shown at rest, full size on hover');
 console.log(errs.length?'FAIL':'PASS','errors',errs);await b.close();if(errs.length)process.exit(1);})();

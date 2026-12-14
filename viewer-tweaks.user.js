@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.44.2
+// @version      0.44.3
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.44.2';
+  const VERSION = '0.44.3';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -803,14 +803,17 @@
 
   // ---- Stack slider: small until wanted ----------------------------------
   // The viewer's own slider keeps its position and behaviour, and always
-  // shows where you are: away from the mouse it is drawn smaller,
-  // with only its track and knob; with the mouse over it, it grows smoothly
-  // to full size with its labels. While it is open, the text on the left of
+  // shows where you are: away from the mouse it is drawn narrower, with
+  // only its track and knob; with the mouse over it, it widens smoothly to
+  // full size with its labels. Only its width changes, never its height,
+  // so the knob stays where it is under the mouse as it grows (Frank,
+  // 2026-12-15: shrunk in height too, the knob slid away from the cursor
+  // and a press landed on the track and jumped). While it is open, the text on the left of
   // that view fades, except the Page line.
   skinStyle(`
     /* Scaling makes the box its own layer, so it needs the height its parts
        had (501) or the image draws over it and takes the mouse. */
-    .Slider_Container_IV { scale: 0.6; transform-origin: 0 50%; z-index: 501; transition: scale 160ms ease; }
+    .Slider_Container_IV { scale: 0.6 1; transform-origin: 0 50%; z-index: 501; transition: scale 160ms ease; }
     .Slider_Container_IV:hover, .Slider_Container_IV:focus-within, .Slider_Container_IV:active { scale: 1; }
     .Slider_Container_IV :is(.Slider_Label_IV, .Slider_ThicknessInfo_IV, .Slider_Toggle_Button_IV, .Slider_Trim_Marker_IV, .Slider_Thumb_CP_IV) {
       opacity: 0; transition: opacity 160ms ease;

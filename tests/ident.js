@@ -16,7 +16,8 @@ await p.evaluate(()=>{document.body.classList.add('Root_IV');const t=document.cr
  '<div class="TRRegion_TO_IV" style="position:absolute;right:30px;top:20px"><div class="Line_TO_IV" id="ln-date"><span id="v-date" data-sourcetype="date" data-value="2020-01-01"></span> <span id="v-time" data-sourcetype="time" data-value="10:00"></span></div></div>'+
  '<div class="BLRegion_TO_IV" style="position:absolute;left:5px;bottom:5px"><div class="Line_TO_IV" id="ln-ww"><span id="v-ww" data-sourcetype="windowWidth" data-value="400"></span></div></div>'+
  '</div></div>';document.body.appendChild(fv);});
-await p.addScriptTag({content:src});await p.waitForTimeout(1300);
+// (the sequence description understated, as before it could be kept clear: tests/keep.js covers keeping)
+await p.evaluate(()=>localStorage.setItem("vt-prefs",JSON.stringify({keep:{series:false}})));await p.addScriptTag({content:src});await p.waitForTimeout(1300);
 const st=()=>p.evaluate(()=>{const eff=(el)=>{let o=1;for(let e=el;e&&e.nodeType===1;e=e.parentElement)o*=+getComputedStyle(e).opacity;return Math.round(o*100)/100;};
  const sc=(el)=>{let k=1;for(let e=el;e&&e.nodeType===1;e=e.parentElement){const v=getComputedStyle(e).scale;if(v&&v!=='none')k*=parseFloat(v);}return k;};
  const g=(id)=>{const e=document.getElementById(id);return {fs:Math.round(parseFloat(getComputedStyle(e).fontSize)*sc(e)*100)/100,op:eff(e),c:getComputedStyle(e).color};};

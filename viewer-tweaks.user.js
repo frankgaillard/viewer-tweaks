@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.43.4
+// @version      0.44.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.43.4';
+  const VERSION = '0.44.0';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -64,16 +64,37 @@
   // small and dim until the mouse is near), and whether they are on now. Unticked features
   // stay off; the avocado turns the ticked ones on or off together, so with
   // all ticked it gives the plain viewer back.
+  // Kept clear with Understated text (Frank, 2026-12-15): the pieces of
+  // image text that stay full size and bright while the rest is small and
+  // dim. [key, title, detail, field names, field-name prefixes, on at
+  // first, drawn larger and bold]. Fields are picked by the name the viewer
+  // marks them with (data-sourcetype); their values are never read. Raw
+  // tags by group: 0010 patient, 0008 study and series, 0018 acquisition,
+  // 0020 position. A field in no group is understated.
+  const KEEP = [
+    ['name', 'Patient name', 'Larger and bold', ['patientFullName_DB'], [], true, true],
+    ['date', 'Study date', 'Larger and bold', ['date', 'studyDate', 'acquisitionDate', 'DICOMTAG_0008_0020'], [], true, true],
+    ['age', 'Age', '', ['patientAge', 'DICOMTAG_0010_1010'], [], true, false],
+    ['series', 'Sequence description', '', ['standardSeriesDescription', 'seriesDescription', 'DICOMTAG_0008_103E'], [], true, false],
+    ['patient', 'Other patient details', 'UR number, birth date, sex', ['internalPatientUID_DB', 'birthDate_DB', 'gender_DB'], ['DICOMTAG_0010_'], false, false],
+    ['study', 'Other study details', 'Time, accession number, procedure, institution', ['time', 'studyTime', 'acquisitionTime', 'accessionNumber_DB', 'procedureDescription', 'institutionName'], ['DICOMTAG_0008_'], false, false],
+    ['position', 'Image position', 'Image and series number, page, slice position', ['imageNumber', 'seriesNumber', 'Page', 'TotalPages', 'sliceLocation'], ['DICOMTAG_0020_'], false, false],
+    ['tech', 'Technical parameters', 'Sequence, TR, TE, flip angle, thickness, matrix', ['sliceThickness', 'sliceSpacing', 'patientPosition', 'echoNumber', 'scanSequence', 'flipAngle', 'repetitionTime', 'echoTime', 'acquisitionMatrix'], ['DICOMTAG_0018_'], false, false],
+    ['window', 'Window and zoom', '', ['windowCenter', 'windowWidth', 'imageZoom'], [], false, false],
+    ['orient', 'Orientation letters', 'At the edges of the view', ['patientOrientationLeft', 'patientOrientationTop', 'patientOrientationRight', 'patientOrientationBottom'], [], false, false],
+  ];
+  const keepDefaults = () => Object.fromEntries(KEEP.map((g) => [g[0], g[5]]));
+  const readKeep = (o) => { const k = keepDefaults(); if (o && typeof o === 'object') for (const g of KEEP) if (typeof o[g[0]] === 'boolean') k[g[0]] = o[g[0]]; return k; };
   const PREF_KEY = 'vt-prefs';
   const prefs = (() => {
     try {
       const o = JSON.parse(localStorage.getItem(PREF_KEY) || 'null');
-      if (o && typeof o === 'object') return { skin: o.skin !== false, mpr: o.mpr !== false, icons: o.icons !== false, quiet: o.quiet !== false, on: o.on !== false };
+      if (o && typeof o === 'object') return { skin: o.skin !== false, mpr: o.mpr !== false, icons: o.icons !== false, quiet: o.quiet !== false, on: o.on !== false, keep: readKeep(o.keep) };
     } catch (e) { /* storage unavailable */ }
     // First run with this version: carry over the old separate switches.
     let skin = true, mpr = true;
     try { skin = localStorage.getItem('vt-skin-off') !== '1'; mpr = localStorage.getItem('vt-mpr-off') !== '1'; } catch (e) { /* storage unavailable */ }
-    return { skin, mpr, icons: true, quiet: true, on: true };
+    return { skin, mpr, icons: true, quiet: true, on: true, keep: keepDefaults() };
   })();
   const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) { /* storage unavailable */ } };
   const want = (k) => prefs.on && prefs[k];
@@ -118,8 +139,23 @@
   // study is harder to miss). On whenever the avocado is on, whatever is
   // ticked. The fields are picked by the name the viewer marks them with;
   // their values are never read.
-  const ID_FIELDS = ['patientFullName_DB', 'date', 'studyDate', 'acquisitionDate', 'DICOMTAG_0008_0020'];
-  const ID_SEL = ID_FIELDS.map((f) => `[data-sourcetype="${f}"]`).join(', ');
+  // (selectors for the ticked groups: all of them, the larger ones, the
+  // rest; one that matches nothing when none is ticked)
+  // (a raw-tag prefix never takes a field another group names: unticking
+  // the date leaves its raw tag understated with Other study details on)
+  const NAMED = KEEP.flatMap((g) => g[3]).map((f) => `[data-sourcetype="${f}"]`).join(', ');
+  const keepSel = (pick, all) => {
+    const out = [];
+    for (const g of KEEP) {
+      if (!(all || prefs.keep[g[0]]) || !pick(g)) continue;
+      for (const f of g[3]) out.push(`[data-sourcetype="${f}"]`);
+      for (const f of g[4]) out.push(`[data-sourcetype^="${f}"]:not(${NAMED})`);
+    }
+    return out.length ? out.join(', ') : '[data-vt-none]';
+  };
+  const K_ALL = () => keepSel(() => true), K_BIG = () => keepSel((g) => g[6]), K_REST = () => keepSel((g) => !g[6]);
+  // The name and date are never faded out (only dimmed), ticked or not.
+  const ID_ANY = keepSel((g) => g[6], true);
   // Size: 1.3 times the text it sits in, measured where the viewer sets it
   // (a registered length is worked out where it is set, not where it is
   // used, so shrinking the rest of the text leaves this alone).
@@ -129,22 +165,33 @@
     try { CSS.registerProperty({ name: '--vt-idfs', syntax: '<length>', inherits: true, initialValue: '0px' }); return true; }
     catch (e) { return !!e && e.name === 'InvalidModificationError'; } // already registered
   })();
+  // The same for kept text at the normal size (--vt-kfs: 1em of the view).
+  const kfsOk = idfsOk && (() => {
+    try { CSS.registerProperty({ name: '--vt-kfs', syntax: '<length>', inherits: true, initialValue: '0px' }); return true; }
+    catch (e) { return !!e && e.name === 'InvalidModificationError'; }
+  })();
   let idSheet = null;
   const idOn = () => prefs.on && (prefs.skin || prefs.mpr || prefs.icons); // as the avocado's own "on" (FEATURES)
   const syncId = () => {
-    if (!idSheet) idSheet = addStyle(`.TileView_IV > .Layer_TO_IV { --vt-idfs: 1.3em; }
-      .TileView_IV > .Layer_TO_IV :is(${ID_SEL}) {
+    if (!idSheet) idSheet = addStyle('');
+    const css = `.TileView_IV > .Layer_TO_IV { --vt-idfs: 1.3em; }
+      .TileView_IV > .Layer_TO_IV :is(${K_BIG()}) {
         font-size: ${idfsOk ? 'var(--vt-idfs)' : '1.3em'} !important; font-weight: 600 !important;
         color: #F4F7FB !important; opacity: 1 !important;
-      }`);
+      }`;
+    if (idSheet.textContent !== css) idSheet.textContent = css;
     idSheet.media = idOn() ? 'all' : 'not all';
   };
+  // The kept-clear rules for Understated text (written further down, once
+  // the blocks they work on are named).
+  let syncKeep = () => {};
   syncId();
   // Put every feature in the state the preferences ask for.
   function applyPrefs() {
     savePrefs();
     syncIcons();
     syncId();
+    syncKeep();
     // (Understated text off or on: no block left grown from before.)
     for (const el of document.querySelectorAll('.Layer_TO_IV > [class*="Region_TO_IV"]:not([data-vt-grp])')) el.style.removeProperty('--vt-g');
     if (skinOn !== want('skin')) setSkin(want('skin'));
@@ -700,10 +747,13 @@
   // of text around them rather than on the whole layer. It reaches three
   // levels down (region, line, piece); bare text sitting directly in the
   // name's or date's own line stays bright with them.
-  const DIM = [
+  // (the pieces dimmed: written with the kept-clear rules, below; a line
+  // holding a kept piece stays bright whole, except next to the name and
+  // date, which stand out on their own)
+  const DIM = (K, B) => [
     `.TileView_IV > .Layer_TO_IV > :not([class*="Region_TO_IV"])`,
-    `.TileView_IV > .Layer_TO_IV > [class*="Region_TO_IV"] > :not(${ID_SEL}):not(:has(${ID_SEL}))`,
-    `.TileView_IV > .Layer_TO_IV > [class*="Region_TO_IV"] > :has(${ID_SEL}) > :not(${ID_SEL}):not(:has(${ID_SEL}))`
+    `.TileView_IV > .Layer_TO_IV > [class*="Region_TO_IV"] > :not(:is(${K})):not(:has(:is(${K})))`,
+    `.TileView_IV > .Layer_TO_IV > [class*="Region_TO_IV"] > :has(:is(${B})) > :not(:is(${K})):not(:has(:is(${K})))`
   ];
   // Every block of text shrinks and grows as a whole, about its own corner,
   // by how near the mouse is to it (--vt-g, 0 to 1, set below from
@@ -728,9 +778,6 @@
     .TileView_IV > .Layer_TO_IV > .LCRegion_TO_IV { transform-origin: left center !important; }
     .TileView_IV > .Layer_TO_IV > .RCRegion_TO_IV { transform-origin: right center !important; }
     ${TL1} { font-size: calc(100% * (0.82 + 0.18 * var(--vt-g, 0))) !important; transition: font-size 120ms ease, opacity 160ms ease !important; }
-    /* (inside a shrunk block the name and date are drawn larger to match) */
-    ${REG} :is(${ID_SEL}) { font-size: calc(var(--vt-idfs) / 0.82) !important; }
-    ${DIM.join(', ')} { opacity: calc(0.45 + 0.55 * var(--vt-g, 0)); transition: opacity 120ms ease; }
     /* (any text outside the blocks: bright while the mouse is on the view's text) */
     .TileView_IV[data-vt-ov] > .Layer_TO_IV > :not([class*="Region_TO_IV"]) { opacity: 1; }
     .TileView_IV[data-vt-ov] .PointerEnabledLine_TO_IV .Activatable_TO_IV {
@@ -769,12 +816,7 @@
     .Slider_Container_IV:is(:hover, :focus-within, :active) :is(.Slider_Label_IV, .Slider_ThicknessInfo_IV, .Slider_Toggle_Button_IV, .Slider_Trim_Marker_IV, .Slider_Thumb_CP_IV) { opacity: 1; }
     .TileView_IV .TLRegion_TO_IV, .TileView_IV .LCRegion_TO_IV,
     .TileView_IV .BLRegion_TO_IV .Line_TO_IV { transition: opacity 160ms ease; }
-    :root [id^="FrameView"]:has(> .Slider_Container_IV:hover) :is(.TLRegion_TO_IV, .LCRegion_TO_IV):not(:has(${ID_SEL})),
-    :root [id^="FrameView"]:has(> .Slider_Container_IV:hover) :is(.TLRegion_TO_IV, .LCRegion_TO_IV):has(${ID_SEL}) > :not(${ID_SEL}):not(:has(${ID_SEL})),
-    :root [id^="FrameView"]:has(> .Slider_Container_IV:hover) :is(.TLRegion_TO_IV, .LCRegion_TO_IV) > :has(${ID_SEL}) > :not(${ID_SEL}):not(:has(${ID_SEL})),
-    :root [id^="FrameView"]:has(> .Slider_Container_IV:hover) .BLRegion_TO_IV .Line_TO_IV:not(:has([data-sourcetype="Page"])):not(:has(${ID_SEL})) {
-      opacity: 0 !important; /* (:root: weighs more than the Understated-off rule) */
-    }
+    /* (the text that fades: with the kept-clear rules, below) */
   `);
 
   // ---- Right-click menu ---------------------------------------------------
@@ -923,13 +965,46 @@
       :root:root .TileView_IV > .Layer_TO_IV > [class*="Region_TO_IV"] { transition: none !important; } }
     /* Understated text off: full size and brightness, no growing. */
     html.vt-loud .TileView_IV > .Layer_TO_IV { font-size: 100% !important; opacity: 1 !important; }
-    html.vt-loud :is(${DIM.join(', ')}) { opacity: 1; }
     html.vt-loud ${REG} { scale: 1 !important; }
     html.vt-loud ${TL1} { font-size: 100% !important; }
-    html.vt-loud ${REG} :is(${ID_SEL}) { font-size: var(--vt-idfs) !important; }
     html.vt-loud .TileView_IV .Layer_TO_IV .TLRegion_TO_IV[data-vt-grp] { font-size: 100% !important; }
     html.vt-loud :is([data-vt-hdr], [data-vt-grp], [data-vt-tray]) { scale: 1 !important; }
   `);
+  // Kept clear (see KEEP): written again when the choice changes. Kept
+  // pieces are left out of the dimming; the name and date are drawn larger
+  // (their size set above), the rest at the normal size of the view's text
+  // while their block is shrunk. With the slider open, the text on the left
+  // fades except the Page line and the kept pieces.
+  {
+    const sheet = skinStyle('');
+    syncKeep = () => {
+      const K = K_ALL(), B = K_BIG(), R = K_REST(), D = DIM(K, B), F = `${K}, ${ID_ANY}`;
+      const SL = ':root [id^="FrameView"]:has(> .Slider_Container_IV:hover)';
+      const sized = kfsOk && R !== '[data-vt-none]';
+      const TS = 'transition: font-size 120ms ease, opacity 120ms ease;';
+      const css = `
+        ${D.join(', ')} { opacity: calc(0.45 + 0.55 * var(--vt-g, 0)); transition: opacity 120ms ease; }
+        /* (inside a shrunk block the name and date are drawn larger to match) */
+        ${REG} :is(${B}) { font-size: calc(var(--vt-idfs) / 0.82) !important; }
+        ${sized ? `.TileView_IV { --vt-kfs: 1em; }
+        ${REG} > :has(:is(${R})) { font-size: calc(var(--vt-kfs) / (0.82 + 0.18 * var(--vt-g, 0))) !important; ${TS} }
+        ${TL1} > :has(:is(${R})) { font-size: var(--vt-kfs) !important; ${TS} }
+        .TileView_IV .Layer_TO_IV .TLRegion_TO_IV[data-vt-grp] > :has(:is(${R})) { font-size: calc(var(--vt-kfs) / (1 + 0.22 * var(--vt-g, 0))) !important; ${TS} }` : ''}
+        ${SL} :is(.TLRegion_TO_IV, .LCRegion_TO_IV):not(:has(:is(${F}))),
+        ${SL} :is(.TLRegion_TO_IV, .LCRegion_TO_IV):has(:is(${F})) > :not(:is(${F})):not(:has(:is(${F}))),
+        ${SL} :is(.TLRegion_TO_IV, .LCRegion_TO_IV) > :has(:is(${F})) > :not(:is(${F})):not(:has(:is(${F}))),
+        ${SL} .BLRegion_TO_IV .Line_TO_IV:not(:has([data-sourcetype="Page"])):not(:has(:is(${F}))) {
+          opacity: 0 !important; /* (:root: weighs more than the Understated-off rule) */
+        }
+        /* Understated text off: full size and brightness. */
+        html.vt-loud :is(${D.join(', ')}) { opacity: 1; }
+        html.vt-loud ${REG} :is(${B}) { font-size: var(--vt-idfs) !important; }
+        ${sized ? `html.vt-loud :is(${REG}, ${TL1}, .TileView_IV .Layer_TO_IV .TLRegion_TO_IV[data-vt-grp]) > :has(:is(${R})) { font-size: 100% !important; }` : ''}
+      `;
+      if (sheet.textContent !== css) sheet.textContent = css;
+    };
+    syncKeep();
+  }
   {
     const GAPY = 5, GAPX = 6;
     const HDR_SEL = '.Icon_SD_IV, .Text_FI_IV, .Vtype_FI_IV';
@@ -4895,6 +4970,21 @@
     #vt-prefs .vt-d { display: block; font-size: 12px; color: #8C9AAE; }
     #vt-prefs label.vt-sub { padding-left: 34px; }
     #vt-prefs label.vt-dis { opacity: 0.4; pointer-events: none; }
+    #vt-prefs { max-height: calc(100vh - 16px); overflow-y: auto; }
+    #vt-prefs .vt-kbtn { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%;
+      padding: 6px 8px 6px 34px; border-radius: 8px; cursor: pointer; color: #A9B6C6; font-size: 12px; }
+    #vt-prefs .vt-kbtn:hover { background: #1F2A38; }
+    #vt-prefs .vt-kbtn:focus-visible { box-shadow: 0 0 0 2px rgba(91, 155, 255, 0.5); }
+    #vt-prefs .vt-kbtn::before { content: ''; width: 8px; height: 8px; background: currentColor; transition: rotate 120ms ease;
+      -webkit-mask: ${svgUrl('M9 5l7 7-7 7', 'black')} center / contain no-repeat; mask: ${svgUrl('M9 5l7 7-7 7', 'black')} center / contain no-repeat; }
+    #vt-prefs .vt-kbtn[aria-expanded="true"]::before { rotate: 90deg; }
+    #vt-prefs .vt-kbtn .vt-kn { margin-left: auto; color: #7F8EA3; }
+    #vt-prefs .vt-klist { display: none; }
+    #vt-prefs .vt-kbtn[aria-expanded="true"] + .vt-klist { display: block; }
+    #vt-prefs .vt-klist label { padding: 5px 8px 5px 50px; }
+    #vt-prefs .vt-klist .vt-t { font-size: 12.5px; }
+    #vt-prefs .vt-klist .vt-d { font-size: 11.5px; }
+    #vt-prefs .vt-kbtn.vt-dis, #vt-prefs .vt-klist.vt-dis { opacity: 0.4; pointer-events: none; }
     #vt-prefs .vt-f { margin-top: 6px; padding: 8px 8px 4px; border-top: 1px solid rgba(199, 210, 224, 0.10); font-size: 12px; color: #8C9AAE; }
     #vt-prefs .vt-f b { color: #E3EAF3; font-weight: 500; }
     #vt-toast { position: fixed; z-index: 2147483600; max-width: 260px; padding: 8px 12px; border-radius: 10px;
@@ -5021,6 +5111,12 @@
     const m = document.getElementById('vt-prefs');
     if (m) {
       for (const i of m.querySelectorAll('input[data-k]')) i.checked = !!prefs[i.dataset.k];
+      // Kept clear: greyed while Understated text (or the new look) is off.
+      const kOff = !prefs.skin || !prefs.quiet;
+      for (const i of m.querySelectorAll('input[data-keep]')) { i.checked = !!prefs.keep[i.dataset.keep]; i.disabled = kOff; }
+      for (const e of m.querySelectorAll('.vt-kbtn, .vt-klist')) e.classList.toggle('vt-dis', kOff);
+      const kn = m.querySelector('.vt-kn');
+      if (kn) kn.textContent = KEEP.filter((g) => prefs.keep[g[0]]).length + ' of ' + KEEP.length;
       // An option is greyed while its feature is unticked.
       for (const [sk, pk] of SUBS) {
         const i = m.querySelector(`input[data-k="${sk}"]`);
@@ -5041,8 +5137,21 @@
     m.innerHTML = '<div class="vt-h"><span>Viewer tweaks</span><span class="vt-v">' + VERSION + '</span></div>' +
       FEATURES.map(([k, t, d]) => row(k, t, d, '') + SUBS.filter((x) => x[1] === k).map(([sk, , st, sd]) => row(sk, st, sd, ' class="vt-sub"')).join('')).join('') +
       '<div class="vt-f"></div>';
+    // Kept clear, folded under Understated text.
+    const q = m.querySelector('input[data-k="quiet"]');
+    if (q) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = '<button type="button" class="vt-kbtn" aria-expanded="false" aria-controls="vt-klist"><span>Keep clear</span><span class="vt-kn"></span></button>' +
+        '<div class="vt-klist" id="vt-klist">' + KEEP.map(([k, t, d]) => `<label><input type="checkbox" data-keep="${k}"><span class="vt-cb" aria-hidden="true"></span><span><span class="vt-t">${t}</span>${d ? `<span class="vt-d">${d}</span>` : ''}</span></label>`).join('') + '</div>';
+      q.closest('label').after(...wrap.childNodes);
+      const kb = m.querySelector('.vt-kbtn');
+      kb.title = 'Text that stays full size and bright while the rest is understated';
+      kb.addEventListener('click', (e) => { e.preventDefault(); kb.setAttribute('aria-expanded', kb.getAttribute('aria-expanded') === 'true' ? 'false' : 'true'); });
+    }
     block(m);
     m.addEventListener('change', (e) => {
+      const kp = e.target.closest('input[data-keep]');
+      if (kp) { prefs.keep[kp.dataset.keep] = kp.checked; applyPrefs(); return; }
       const i = e.target.closest('input[data-k]');
       if (!i) return;
       prefs[i.dataset.k] = i.checked;

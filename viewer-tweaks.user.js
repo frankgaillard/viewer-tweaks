@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.43.2
+// @version      0.43.3
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -12,6 +12,8 @@
 
 (function () {
   'use strict';
+  // Shown in the avocado menu; the same as @version above (a test checks).
+  const VERSION = '0.43.3';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -4860,7 +4862,8 @@
       background: rgba(18, 25, 35, 0.97); border: 1px solid #243042; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
       font: 13px/1.35 ${SANS}; color: #D3DCE8; display: none; animation: vt-menu-in 120ms ease-out; }
     #vt-prefs.vt-open { display: block; }
-    #vt-prefs .vt-h { padding: 4px 8px 8px; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #7F8EA3; }
+    #vt-prefs .vt-h { padding: 4px 8px 8px; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #7F8EA3; display: flex; justify-content: space-between; gap: 12px; }
+    #vt-prefs .vt-v { text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; color: #5F6D80; }
     #vt-prefs label { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border-radius: 8px; cursor: pointer; }
     #vt-prefs label:hover { background: #1F2A38; }
     /* The viewer's own styles hide checkboxes, so the box is drawn here
@@ -5021,7 +5024,7 @@
     m.id = 'vt-prefs';
     m.setAttribute('role', 'menu');
     const row = (k, t, d, cls) => `<label${cls}><input type="checkbox" data-k="${k}"><span class="vt-cb" aria-hidden="true"></span><span><span class="vt-t">${t}</span><span class="vt-d">${d}</span></span></label>`;
-    m.innerHTML = '<div class="vt-h">Viewer tweaks</div>' +
+    m.innerHTML = '<div class="vt-h"><span>Viewer tweaks</span><span class="vt-v">' + VERSION + '</span></div>' +
       FEATURES.map(([k, t, d]) => row(k, t, d, '') + SUBS.filter((x) => x[1] === k).map(([sk, , st, sd]) => row(sk, st, sd, ' class="vt-sub"')).join('')).join('') +
       '<div class="vt-f"></div>';
     block(m);

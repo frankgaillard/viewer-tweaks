@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.44.0
+// @version      0.44.1
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.44.0';
+  const VERSION = '0.44.1';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -69,18 +69,20 @@
   // dim. [key, title, detail, field names, field-name prefixes, on at
   // first, drawn larger and bold]. Fields are picked by the name the viewer
   // marks them with (data-sourcetype); their values are never read. Raw
-  // tags by group: 0010 patient, 0008 study and series, 0018 acquisition,
-  // 0020 position. A field in no group is understated.
+  // tags by group: 0010 patient, 0008 study and series, 0018 and the
+  // scanners' own groups (0019, 0021, 0029, 0043, 0051) acquisition, 0020
+  // position. A field in no group is understated. (Fields seen on the real
+  // viewer, 2026-12-15, all have a group.)
   const KEEP = [
     ['name', 'Patient name', 'Larger and bold', ['patientFullName_DB'], [], true, true],
     ['date', 'Study date', 'Larger and bold', ['date', 'studyDate', 'acquisitionDate', 'DICOMTAG_0008_0020'], [], true, true],
     ['age', 'Age', '', ['patientAge', 'DICOMTAG_0010_1010'], [], true, false],
     ['series', 'Sequence description', '', ['standardSeriesDescription', 'seriesDescription', 'DICOMTAG_0008_103E'], [], true, false],
     ['patient', 'Other patient details', 'UR number, birth date, sex', ['internalPatientUID_DB', 'birthDate_DB', 'gender_DB'], ['DICOMTAG_0010_'], false, false],
-    ['study', 'Other study details', 'Time, accession number, procedure, institution', ['time', 'studyTime', 'acquisitionTime', 'accessionNumber_DB', 'procedureDescription', 'institutionName'], ['DICOMTAG_0008_'], false, false],
+    ['study', 'Other study details', 'Time, accession number, procedure, institution, operator, station, comments', ['time', 'studyTime', 'acquisitionTime', 'accessionNumber_DB', 'procedureDescription', 'institutionName', 'operatorName', 'stationName', 'imageComments'], ['DICOMTAG_0008_'], false, false],
     ['position', 'Image position', 'Image and series number, page, slice position', ['imageNumber', 'seriesNumber', 'Page', 'TotalPages', 'sliceLocation'], ['DICOMTAG_0020_'], false, false],
-    ['tech', 'Technical parameters', 'Sequence, TR, TE, flip angle, thickness, matrix', ['sliceThickness', 'sliceSpacing', 'patientPosition', 'echoNumber', 'scanSequence', 'flipAngle', 'repetitionTime', 'echoTime', 'acquisitionMatrix'], ['DICOMTAG_0018_'], false, false],
-    ['window', 'Window and zoom', '', ['windowCenter', 'windowWidth', 'imageZoom'], [], false, false],
+    ['tech', 'Technical parameters', 'Sequence, TR, TE, flip angle, thickness, matrix, coil, scan time, contrast, compression', ['sliceThickness', 'sliceSpacing', 'patientPosition', 'echoNumber', 'scanSequence', 'flipAngle', 'repetitionTime', 'echoTime', 'acquisitionMatrix', 'contrastBolusAgent', 'lossyImageCompressionRatio'], ['DICOMTAG_0018_', 'DICOMTAG_0019_', 'DICOMTAG_0021_', 'DICOMTAG_0029_', 'DICOMTAG_0043_', 'DICOMTAG_0051_'], false, false],
+    ['window', 'Window, zoom and field of view', '', ['windowCenter', 'windowWidth', 'imageZoom', 'zoomMode', 'DisplayFieldOfViewWidthCMs', 'DisplayFieldOfViewHeightCMs'], [], false, false],
     ['orient', 'Orientation letters', 'At the edges of the view', ['patientOrientationLeft', 'patientOrientationTop', 'patientOrientationRight', 'patientOrientationBottom'], [], false, false],
   ];
   const keepDefaults = () => Object.fromEntries(KEEP.map((g) => [g[0], g[5]]));

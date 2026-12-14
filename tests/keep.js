@@ -12,14 +12,14 @@ await p.evaluate(()=>{document.body.classList.add('Root_IV');const t=document.cr
  const L=(id,inner)=>`<div class="Line_TO_IV" id="ln-${id}">${inner}</div>`,V=(id,f,v)=>`<span id="v-${id}" data-sourcetype="${f}" data-value="${v}"></span>`;
  fv.innerHTML='<div class="Slider_Container_IV" style="position:absolute;right:0;top:0;width:20px;height:400px"></div><div id="FrameView9_IV_Tile0" class="TileView_IV" style="position:absolute;inset:0;font-size:12px">'+
  '<div class="Layer_TO_IV" style="font-size:14px">'+
- '<div class="TLRegion_TO_IV" style="position:absolute;left:5px;top:20px">'+L('name',V('name','patientFullName_DB','TEST, TEST'))+L('age','<span id="lab-age">Age: </span>'+V('age','patientAge','40Y'))+L('ser',V('ser','standardSeriesDescription','AX T1'))+L('odd',V('odd','someOtherField','X'))+L('rser',V('rser','DICOMTAG_0008_103E','AX T1'))+'</div>'+
+ '<div class="TLRegion_TO_IV" style="position:absolute;left:5px;top:20px">'+L('name',V('name','patientFullName_DB','TEST, TEST'))+L('age','<span id="lab-age">Age: </span>'+V('age','patientAge','40Y'))+L('ser',V('ser','standardSeriesDescription','AX T1'))+L('odd',V('odd','someOtherField','X'))+L('rser',V('rser','DICOMTAG_0008_103E','AX T1'))+L('priv',V('priv','DICOMTAG_0051_100f','X'))+L('fov',V('fov','DisplayFieldOfViewWidthCMs','24'))+'</div>'+
  '<div class="TRRegion_TO_IV" style="position:absolute;right:30px;top:20px">'+L('date',V('date','date','2020-01-01')+' '+V('time','time','10:00'))+'</div>'+
  '<div class="LCRegion_TO_IV" style="position:absolute;left:5px;top:190px">'+L('or',V('or','patientOrientationLeft','R'))+'</div>'+
  '<div class="BRRegion_TO_IV" style="position:absolute;right:30px;bottom:5px">'+L('tr','<span id="lab-tr">TR: </span>'+V('tr','repetitionTime','500'))+L('raw',V('raw','DICOMTAG_0018_0087','3'))+'</div>'+
  '<div class="BLRegion_TO_IV" style="position:absolute;left:5px;bottom:5px">'+L('ww',V('ww','windowWidth','400'))+'</div>'+
  '</div></div>';document.body.appendChild(fv);});
 await p.addScriptTag({content:src});await p.waitForTimeout(1300);
-const IDS=['name','age','lab-age','ser','rser','odd','date','time','or','tr','lab-tr','raw','ww'];
+const IDS=['name','age','lab-age','ser','rser','priv','fov','odd','date','time','or','tr','lab-tr','raw','ww'];
 const st=()=>p.evaluate((IDS)=>{const eff=(el)=>{let o=1;for(let e=el;e&&e.nodeType===1;e=e.parentElement)o*=+getComputedStyle(e).opacity;return Math.round(o*100)/100;};
  const sc=(el)=>{let k=1;for(let e=el;e&&e.nodeType===1;e=e.parentElement){const v=getComputedStyle(e).scale;if(v&&v!=='none')k*=parseFloat(v);}return k;};
  const o={};for(const id of IDS){const e=document.getElementById(id.startsWith('lab-')?id:'v-'+id);o[id]={fs:Math.round(parseFloat(getComputedStyle(e).fontSize)*sc(e)*100)/100,op:eff(e)};}return o;},IDS);
@@ -49,7 +49,7 @@ await closeMenu();want('loud',await st(),IDS,{});
 await openMenu();await p.click('#vt-prefs label:has(input[data-k="quiet"])');await closeMenu();
 // Technical parameters: the TR line (label too) and a raw acquisition tag kept; age off; window on.
 await keep(['tech','age','window']);
-want('tech+window, no age',await st(),['ser','rser','tr','lab-tr','raw','ww']);
+want('tech+window, no age',await st(),['ser','rser','tr','lab-tr','raw','ww','priv','fov']);
 // Kept text stays at the normal size while its block grows near the mouse.
 {const r=await p.evaluate(()=>{const b=document.querySelector('#FrameView9_IV_Tile0 .BRRegion_TO_IV').getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2];});
  await p.mouse.move(r[0],r[1]);await p.waitForTimeout(400);const s=await st();console.log('near BR',JSON.stringify(s.tr));

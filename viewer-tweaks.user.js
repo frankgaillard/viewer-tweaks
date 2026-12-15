@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.44.3
+// @version      0.45.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.44.3';
+  const VERSION = '0.45.0';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -5245,6 +5245,35 @@
   const REPORT_CSS = `html, body, #reportContent, .display_report, .printButton { background: ${C.bg0} !important; color: ${C.text} !important; }
           #btnPrint { background: ${C.bg1} !important; color: ${C.bright} !important; border: 1px solid ${C.line} !important; border-radius: 6px !important; box-shadow: none !important; padding: 2px 10px !important; }
           #btnPrint:is(:hover, :focus, :active) { background: ${C.sel} !important; border-color: ${C.edge} !important; outline: none !important; box-shadow: none !important; }`;
+  // The study search window shows the worklist's search page in the same
+  // kind of frame (Frank, 2026-12-15: restyle it to match). Its rules all
+  // start from that page's own body class, so the report page is untouched.
+  const SEARCH_CSS = `
+          body.widget { font-family: ${SANS} !important; }
+          body.widget .worklist-panel { border-radius: 0 !important; }
+          body.widget .worklist-panel-header { background: ${C.bg1} !important; color: ${C.bright} !important; border-bottom: 1px solid ${C.line} !important; border-radius: 0 !important; }
+          body.widget .headerRow { background: ${C.bar} !important; }
+          body.widget .headerCell { background: ${C.bg1} !important; color: ${C.soft} !important; border-color: ${C.line} !important; }
+          body.widget .headerCell :is(.header-title, .sort-link) { color: ${C.soft} !important; }
+          body.widget .headerCell .syn-sort-order { color: ${C.accent} !important; }
+          body.widget :is(input.qbe, .qbe-datetime) { background: ${C.bg0} !important; color: ${C.bright} !important; border: 1px solid ${C.line} !important; border-radius: 6px !important; box-shadow: none !important; }
+          body.widget .qbe-datetime input { background: transparent !important; border: 0 !important; color: ${C.bright} !important; }
+          body.widget :is(input.qbe, .qbe-datetime):focus-within, body.widget input.qbe:focus { border-color: ${C.accent} !important; outline: none !important; }
+          body.widget .itemRow { background: ${C.bg0} !important; color: ${C.text} !important; border-bottom: 1px solid ${C.rule} !important; transition: background-color 120ms ease; }
+          body.widget .itemRow:hover { background: ${C.hover} !important; }
+          body.widget .itemRow:is([class*="elected"], [class*="ctive"]) { background: ${C.accentSoft} !important; box-shadow: inset 2px 0 ${C.accent} !important; }
+          body.widget .itemCell, body.widget .itemCell .dataValue { color: inherit !important; }
+          body.widget .allThumbnailContainer { background: ${C.deep} !important; }
+          body.widget :is(.virtualscrollbar, .upBtnVerticalScrollBar, .downBtnVerticalScrollBar) { background: ${C.bg0} !important; color: ${C.muted} !important; }
+          body.widget .virtualscrollbarthumb { background: ${C.bg3} !important; border-color: ${C.bg0} !important; }
+          body.widget .divStudyInfo { background: ${C.bg1} !important; color: ${C.muted} !important; border-top: 1px solid ${C.line} !important; }
+          body.widget :is(.custom-modal-dialog, .custom-modal-dialog-top, .columnSettings-dialog, .date-qbe-dialog, .concurrent-messagebox) { background-color: #121923 !important; color: ${C.text} !important; border-color: ${C.line} !important; border-radius: 12px !important; }
+          body.widget ul.dropdown-context { background: rgba(18, 25, 35, 0.96) !important; color: #D3DCE8 !important; border: 1px solid ${C.line} !important; border-radius: 12px !important; padding: 6px !important; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55) !important; }
+          body.widget ul.dropdown-context > li:not(.divider) { border-radius: 6px; }
+          body.widget ul.dropdown-context > li:not(.divider) a, body.widget ul.dropdown-context > li:not(.divider) span { color: #D3DCE8 !important; background: transparent !important; }
+          body.widget ul.dropdown-context > li:not(.divider):not(.disabled):hover { background: ${C.menu} !important; }
+          body.widget ul.dropdown-context > li:not(.divider):not(.disabled):hover :is(a, span) { color: #fff !important; }
+          body.widget ul.dropdown-context > li.divider { background: rgba(199, 210, 224, 0.10) !important; height: 1px !important; margin: 4px 8px !important; border: 0 !important; }`;
   const reportPage = () => {
     for (const f of document.querySelectorAll('iframe.Report_View_IFrame_IV')) {
       if (!f.dataset.vtWatch) { f.dataset.vtWatch = '1'; f.addEventListener('load', reportPage); }
@@ -5258,7 +5287,7 @@
         // A new page: hide the frame until it is styled.
         delete f.dataset.vtOk;
         st = d.createElement('style'); st.id = 'vt-report';
-        st.textContent = REPORT_CSS;
+        st.textContent = REPORT_CSS + SEARCH_CSS;
         d.head.appendChild(st);
       }
       const want = skinOn ? 'all' : 'not all';

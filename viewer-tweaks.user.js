@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.46.1
+// @version      0.46.2
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.46.1';
+  const VERSION = '0.46.2';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -5849,9 +5849,9 @@
   setInterval(() => { placeSkinBtn(); alignSkinBtn(); studyBoxFit(); srIcon(); if (!cmpDone) cmpDone = !!patchCompare(); if (!matchDone) matchDone = !!patchCompareMatch(); compareIcons(); cmpBars(); }, 1000);
   setInterval(reportPage, 100);
   // After a study is closed the viewer greys out nearly its whole toolbar.
-  // Study search, Back and History stay usable then (Frank, 2026-12-15:
-  // search must stay available; tested on the empty viewer). Only these
-  // three are switched back on. There are two ways a study closes: the
+  // Study search and Back stay usable then (Frank, 2026-12-15: search must
+  // stay available; tested on the empty viewer). Only these two are
+  // switched back on. There are two ways a study closes: the
   // viewer's own close sets a "study closed" mark; a close from another
   // window (authorising a report) sets no mark, but leaves a blank study
   // with no context. Both end as soon as the next study starts to load, so
@@ -5859,7 +5859,11 @@
   // Back with no study open reopens the last one in the history, so it
   // comes on when the history has any place set (only that number is read).
   // The viewer sets every button afresh when the next study loads.
-  const NAV_IDS = ['Lm_Search_Studies', 'Lm_Back', 'Lm_History'];
+  // History is left to the viewer, which greys it out when it cannot work
+  // (its list opens in another window, which may not be there); it is
+  // hidden then, not just dim (Frank, 2026-12-15).
+  const NAV_IDS = ['Lm_Search_Studies', 'Lm_Back'];
+  const histSheet = addStyle('#Base0_TB_LM #Lm_History:disabled { display: none !important; }');
   const studyClosed = (V) => tryq(() => {
     const L = V.LayoutManager.instance;
     if (L.isStudyClosed === true) return true;
@@ -5867,6 +5871,8 @@
       V.Settings.IS_RELOADING !== true && L.studyId.studyInstanceId === V.StudyConstants.BLANK_STUDYID;
   }) === true;
   const keepNav = () => {
+    const media = isOn() ? 'all' : 'not all';
+    if (histSheet.media !== media) histSheet.media = media;
     const V = isOn() && findNS();
     if (!V || !studyClosed(V)) return;
     if (tryq(() => V.StudyContext.isCurrentStudyValid()) !== false) return;

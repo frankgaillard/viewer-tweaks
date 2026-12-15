@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.46.0
+// @version      0.46.1
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.46.0';
+  const VERSION = '0.46.1';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -5848,21 +5848,29 @@
   };
   setInterval(() => { placeSkinBtn(); alignSkinBtn(); studyBoxFit(); srIcon(); if (!cmpDone) cmpDone = !!patchCompare(); if (!matchDone) matchDone = !!patchCompareMatch(); compareIcons(); cmpBars(); }, 1000);
   setInterval(reportPage, 100);
-  // After the RIS closes a study the viewer greys out nearly its whole
-  // toolbar. Study search, Back and History stay usable then (Frank,
-  // 2026-12-15: search must stay available; tested on the empty viewer).
-  // Only these three are switched back on, and only while the viewer's own
-  // "study closed" mark is set: it is set by a close and cleared as soon as
-  // the next study starts to load, so nothing comes on during a load. Back
-  // only when there is an earlier study to go back to (only the count and
-  // place in the history are read). The viewer sets every button afresh
-  // when the next study loads.
+  // After a study is closed the viewer greys out nearly its whole toolbar.
+  // Study search, Back and History stay usable then (Frank, 2026-12-15:
+  // search must stay available; tested on the empty viewer). Only these
+  // three are switched back on. There are two ways a study closes: the
+  // viewer's own close sets a "study closed" mark; a close from another
+  // window (authorising a report) sets no mark, but leaves a blank study
+  // with no context. Both end as soon as the next study starts to load, so
+  // nothing comes on during a load (or while the page starts or reloads).
+  // Back with no study open reopens the last one in the history, so it
+  // comes on when the history has any place set (only that number is read).
+  // The viewer sets every button afresh when the next study loads.
   const NAV_IDS = ['Lm_Search_Studies', 'Lm_Back', 'Lm_History'];
+  const studyClosed = (V) => tryq(() => {
+    const L = V.LayoutManager.instance;
+    if (L.isStudyClosed === true) return true;
+    return L.initialized === true && V.LayoutManager.contextGuid === null &&
+      V.Settings.IS_RELOADING !== true && L.studyId.studyInstanceId === V.StudyConstants.BLANK_STUDYID;
+  }) === true;
   const keepNav = () => {
     const V = isOn() && findNS();
-    if (!V || tryq(() => V.LayoutManager.instance.isStudyClosed) !== true) return;
+    if (!V || !studyClosed(V)) return;
     if (tryq(() => V.StudyContext.isCurrentStudyValid()) !== false) return;
-    const backOk = tryq(() => parseInt(V.DCM.getValue(V.DCMKeys.TIME_WARP_INDEX), 10) > 0) === true;
+    const backOk = tryq(() => parseInt(V.DCM.getValue(V.DCMKeys.TIME_WARP_INDEX), 10) >= 0) === true;
     for (const id of NAV_IDS) {
       if (id === 'Lm_Back' && !backOk) continue;
       const b = document.getElementById(id);

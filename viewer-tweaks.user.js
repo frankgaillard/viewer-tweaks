@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.45.0
+// @version      0.46.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.45.0';
+  const VERSION = '0.46.0';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -5848,6 +5848,29 @@
   };
   setInterval(() => { placeSkinBtn(); alignSkinBtn(); studyBoxFit(); srIcon(); if (!cmpDone) cmpDone = !!patchCompare(); if (!matchDone) matchDone = !!patchCompareMatch(); compareIcons(); cmpBars(); }, 1000);
   setInterval(reportPage, 100);
+  // After the RIS closes a study the viewer greys out nearly its whole
+  // toolbar. Study search, Back and History stay usable then (Frank,
+  // 2026-12-15: search must stay available; tested on the empty viewer).
+  // Only these three are switched back on, and only while the viewer's own
+  // "study closed" mark is set: it is set by a close and cleared as soon as
+  // the next study starts to load, so nothing comes on during a load. Back
+  // only when there is an earlier study to go back to (only the count and
+  // place in the history are read). The viewer sets every button afresh
+  // when the next study loads.
+  const NAV_IDS = ['Lm_Search_Studies', 'Lm_Back', 'Lm_History'];
+  const keepNav = () => {
+    const V = isOn() && findNS();
+    if (!V || tryq(() => V.LayoutManager.instance.isStudyClosed) !== true) return;
+    if (tryq(() => V.StudyContext.isCurrentStudyValid()) !== false) return;
+    const backOk = tryq(() => parseInt(V.DCM.getValue(V.DCMKeys.TIME_WARP_INDEX), 10) > 0) === true;
+    for (const id of NAV_IDS) {
+      if (id === 'Lm_Back' && !backOk) continue;
+      const b = document.getElementById(id);
+      if (!b || !(b.disabled || b.classList.contains('disabled'))) continue;
+      b.disabled = false; b.classList.remove('disabled');
+    }
+  };
+  setInterval(keepNav, 300);
   window.addEventListener('keydown', (e) => {
     if (!(e.altKey && e.shiftKey && e.code === 'KeyL') || e.repeat) return;
     e.preventDefault();

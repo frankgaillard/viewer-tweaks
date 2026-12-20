@@ -12,7 +12,7 @@ console.log('after pick+rotate coronal',await st());
 h=await H('rotate','Sagittal','Coronal');const c=await H('centre','Sagittal');
 await p.mouse.move((h[0]+c[0])/2,(h[1]+c[1])/2);await p.mouse.down();await p.mouse.move((h[0]+c[0])/2+30,(h[1]+c[1])/2+30,{steps:4});await p.mouse.up();await p.waitForTimeout(400);
 console.log('after move coronal',await st());
-// fourth tile: no lines; a drag in it tumbles the whole set, which stays perpendicular
+// fourth tile: no lines; a Shift-drag in its middle tumbles the whole set, which stays perpendicular
 console.log('fourth tile svg',await p.evaluate(()=>!!window.__tvms[2].getTileView().getTileViewportDiv().querySelector('.vt-mpr-svg')),'tumble attr',await p.evaluate(()=>window.__tvms[2].getTileView().getTileViewportDiv().hasAttribute('data-vt-tumble')));
 const ot=await p.evaluate(()=>{const r=window.__tvms[2].getTileView().getTileViewportDiv().getBoundingClientRect();return [r.left+r.width/2+40,r.top+r.height/2+60]});
 // a click with a 2 px wobble: nothing changes, and the viewer sees the mousedown and mouseup but no moves
@@ -22,8 +22,8 @@ const ev=await p.evaluate(()=>[...new Set(window.__ev)].join());console.log('wob
 if((await st())!==s0||ev!=='mousedown,mouseup')errs.push('wobble check failed');
 const before=await st();
 await p.evaluate(()=>{window.__ups=[];window.__downs=0;window.__clicks=0;document.addEventListener('mousedown',()=>window.__downs++);document.addEventListener('mouseup',e=>window.__ups.push([e.clientX,e.clientY]));document.addEventListener('click',()=>window.__clicks++)});
-await p.mouse.move(...ot);await p.mouse.down();await p.mouse.move(ot[0]+60,ot[1]+30,{steps:6});
-const cur=await p.evaluate(()=>getComputedStyle(document.body).cursor.slice(0,12));await p.mouse.up();await p.waitForTimeout(400);
+await p.keyboard.down('Shift');await p.mouse.move(...ot);await p.mouse.down();await p.mouse.move(ot[0]+60,ot[1]+30,{steps:6});
+const cur=await p.evaluate(()=>getComputedStyle(document.body).cursor.slice(0,12));await p.mouse.up();await p.keyboard.up('Shift');await p.waitForTimeout(400);
 const after=await st();
 const ups=await p.evaluate(()=>window.__ups),clicks=await p.evaluate(()=>window.__clicks),downs=await p.evaluate(()=>window.__downs);console.log('viewer saw during tumble: downs',downs,'ups',ups.length,'clicks',clicks);
 if(ups.length!==0||downs!==0||clicks!==0)errs.push('tumble release check failed');
@@ -43,7 +43,7 @@ const o1=await st(),P0=parts(o0),P1=parts(o1);
 console.log('oblique line turned: other three kept',[0,1,3].every(i=>P0[i]===P1[i]),'fourth turned',P0[2]!==P1[2]);
 if(!OL||![0,1,3].every(i=>P0[i]===P1[i])||P0[2]===P1[2])errs.push('oblique line check failed');
 // A click on the picked plane's own line (in another tile) also puts it back.
-await p.mouse.move(...ot);await p.mouse.down();await p.mouse.move(ot[0]-40,ot[1]+20,{steps:5});await p.mouse.up();await p.waitForTimeout(300);
+await p.keyboard.down('Shift');await p.mouse.move(...ot);await p.mouse.down();await p.mouse.move(ot[0]-40,ot[1]+20,{steps:5});await p.mouse.up();await p.keyboard.up('Shift');await p.waitForTimeout(300);
 const AL=await p.evaluate(()=>{const e=[...document.querySelectorAll('[data-act="move"]')].find(e=>{const sel=localStorage.getItem('vt-mpr-sel')||'Axial';return e.dataset.plane===sel&&e.dataset.src!==sel});if(!e)return null;const s=e.ownerSVGElement,q=e.getPointAtLength(e.getTotalLength()*0.5),pt=s.createSVGPoint();pt.x=q.x;pt.y=q.y;const o=pt.matrixTransform(s.getScreenCTM());return [o.x,o.y]});
 const freeBefore=await p.evaluate(()=>document.querySelectorAll('[data-act="orotate"]').length);
 if(AL){await p.mouse.move(...AL);await p.mouse.down();await p.mouse.up();await p.waitForTimeout(400);}
@@ -51,7 +51,7 @@ const freeAfter=await p.evaluate(()=>document.querySelectorAll('[data-act="orota
 console.log('click on the picked plane line: oblique lines before',freeBefore,'after',freeAfter);
 if(!AL||!freeBefore||freeAfter)errs.push('click on picked line check failed');
 // Pressing another plane's line puts the fourth tile back on that plane.
-await p.mouse.move(...ot);await p.mouse.down();await p.mouse.move(ot[0]+40,ot[1]+20,{steps:5});await p.mouse.up();await p.waitForTimeout(300);
+await p.keyboard.down('Shift');await p.mouse.move(...ot);await p.mouse.down();await p.mouse.move(ot[0]+40,ot[1]+20,{steps:5});await p.mouse.up();await p.keyboard.up('Shift');await p.waitForTimeout(300);
 const ML=await p.evaluate(()=>{const e=[...document.querySelectorAll('[data-act="move"]')].find(e=>e.dataset.src==='Axial'&&e.dataset.plane==='Sagittal');const s=e.ownerSVGElement,q=e.getPointAtLength(e.getTotalLength()*0.5),pt=s.createSVGPoint();pt.x=q.x;pt.y=q.y;const o=pt.matrixTransform(s.getScreenCTM());return [o.x,o.y]});
 await p.mouse.move(...ML);await p.mouse.down();await p.mouse.up();await p.waitForTimeout(400);
 const back=await p.evaluate(()=>{const R=window.__tvms.map(t=>t.getTileModel().render);const d=(a,b)=>a.x*b.x+a.y*b.y+a.z*b.z;return {sag:Math.abs(Math.abs(d(R[2].v,R[3].v))-1)<1e-6,lines:document.querySelectorAll('[data-act="orotate"]').length}});

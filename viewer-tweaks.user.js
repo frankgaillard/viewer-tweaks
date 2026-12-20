@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.47.0
+// @version      0.48.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.47.0';
+  const VERSION = '0.48.0';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -87,16 +87,19 @@
   ];
   const keepDefaults = () => Object.fromEntries(KEEP.map((g) => [g[0], g[5]]));
   const readKeep = (o) => { const k = keepDefaults(); if (o && typeof o === 'object') for (const g of KEEP) if (typeof o[g[0]] === 'boolean') k[g[0]] = o[g[0]]; return k; };
+  // Fast scroll in the fourth MPR view: which way a drag up goes (as the
+  // wheel turned up, or the other way) and how fast (1 to 4).
+  const readScroll = (o) => ({ up: o && o.up === 'flip' ? 'flip' : 'wheel', speed: o && [1, 2, 3, 4].includes(o.speed) ? o.speed : 2 });
   const PREF_KEY = 'vt-prefs';
   const prefs = (() => {
     try {
       const o = JSON.parse(localStorage.getItem(PREF_KEY) || 'null');
-      if (o && typeof o === 'object') return { skin: o.skin !== false, mpr: o.mpr !== false, icons: o.icons !== false, lock: o.lock !== false, quiet: o.quiet !== false, on: o.on !== false, keep: readKeep(o.keep) };
+      if (o && typeof o === 'object') return { skin: o.skin !== false, mpr: o.mpr !== false, icons: o.icons !== false, lock: o.lock !== false, scroll: readScroll(o.scroll), quiet: o.quiet !== false, on: o.on !== false, keep: readKeep(o.keep) };
     } catch (e) { /* storage unavailable */ }
     // First run with this version: carry over the old separate switches.
     let skin = true, mpr = true;
     try { skin = localStorage.getItem('vt-skin-off') !== '1'; mpr = localStorage.getItem('vt-mpr-off') !== '1'; } catch (e) { /* storage unavailable */ }
-    return { skin, mpr, icons: true, lock: true, quiet: true, on: true, keep: keepDefaults() };
+    return { skin, mpr, icons: true, lock: true, scroll: readScroll(null), quiet: true, on: true, keep: keepDefaults() };
   })();
   const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) { /* storage unavailable */ } };
   const want = (k) => prefs.on && prefs[k];
@@ -1359,6 +1362,39 @@
   let cubeEl = null, svgEl = null, msgEl = null, curTile = null, shiftOn = false, raf = 0;
   // Set by the MPR tools: turns a 2x2 MPR's fourth view to a face's plane.
   let cubeFaceHook = null;
+  // Set by the MPR code: the Reset button, shown over the fourth view.
+  let resetHook = null, resetEl = null;
+  const RESET_PX = 34;
+  addStyle(`
+    #vt-reset { position: fixed; z-index: 2147483000; display: none; width: ${RESET_PX}px; height: ${RESET_PX}px; box-sizing: border-box;
+      place-content: center; border-radius: 8px; border: 1px solid ${C.bg2}; background: rgba(1, 28, 51, 0.75); cursor: pointer; }
+    #vt-reset.vt-on { display: grid; }
+    #vt-reset:hover { background: ${C.sel}; }
+    #vt-reset svg { display: block; }
+  `);
+  function ensureReset() {
+    if (resetEl || !document.body) return;
+    resetEl = document.createElement('div');
+    resetEl.id = 'vt-reset';
+    resetEl.setAttribute('role', 'button');
+    resetEl.title = 'Reset: planes, pan, zoom and window back to how the MPR opened';
+    resetEl.innerHTML = `<svg xmlns="${SVGNS}" width="20" height="20" viewBox="0 0 20 20"><path d="M4.5 10a5.5 5.5 0 1 0 1.8-4.1" fill="none" stroke="#E3EAF3" stroke-width="1.8" stroke-linecap="round"/><path d="M3.2 3.2V7.4H7.4" fill="none" stroke="#E3EAF3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    for (const t of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel', 'pointerdown', 'pointerup']) {
+      resetEl.addEventListener(t, (e) => { e.stopPropagation(); if (t !== 'wheel') e.preventDefault(); });
+    }
+    resetEl.addEventListener('click', () => { if (resetHook && curTile) { try { resetHook(curTile); } catch (err) { console.warn('Viewer tweaks: reset', err); } } });
+    document.body.appendChild(resetEl);
+  }
+  function placeReset(ok) {
+    if (!resetEl) ensureReset();
+    if (!resetEl) return;
+    const on = !!(ok && resetHook && curTile.hasAttribute('data-vt-tumble'));
+    resetEl.classList.toggle('vt-on', on);
+    if (!on) return;
+    const r = curTile.getBoundingClientRect();
+    resetEl.style.left = (r.left + 14) + 'px';
+    resetEl.style.top = (r.bottom - RESET_PX - 40) + 'px';
+  }
   let lastKey = '', menuTile = null;
 
   function ensureCube() {
@@ -1455,6 +1491,7 @@
     if (!cubeEl) return;
     const ok = shiftOn && want('mpr') && curTile && curTile.isConnected && draw(curTile);
     cubeEl.classList.toggle('vt-on', !!ok);
+    placeReset(shiftOn && want('mpr') && curTile && curTile.isConnected);
     if (ok) raf = requestAnimationFrame(update);         // follow tumbling live
   }
   const kick = () => { if (!raf) raf = requestAnimationFrame(update); };
@@ -1529,7 +1566,7 @@
   window.addEventListener('keyup', (e) => { if (e.key === 'Shift') setShift(e.shiftKey); }, true);
   window.addEventListener('mousemove', (e) => {
     const t = e.target;
-    if (!(cubeEl && cubeEl.contains(t))) {
+    if (!(cubeEl && cubeEl.contains(t)) && !(resetEl && resetEl.contains(t))) {
       const tile = t && t.closest ? t.closest('.TileView_IV') : null;
       curTile = tile && tile.querySelector(':scope > .Localizer_LC_IV') ? tile : null;
     }
@@ -1551,9 +1588,12 @@
   // view you are in; that view itself does not change. Dragging the inner
   // half moves that plane, dragging the centre moves both (pan), and the
   // pointer shows which, turned to the line. The fourth view shows the
-  // picked plane. Dragging in it tumbles that view's plane on its own (the
-  // other three stay as they are); its line, in a fourth colour, then shows
-  // in the other three and can be turned there. Picking another plane's
+  // picked plane. Dragging in it scrolls fast through its slices; with
+  // Shift held, dragging its middle tumbles that view's plane on its own
+  // (the other three stay as they are) and dragging nearer its edge turns
+  // the picture in its plane, both about the point at its centre; a Reset
+  // button shows in its corner. A tumbled plane's line, in a fourth colour,
+  // then shows in the other three and can be turned there. Picking another plane's
   // line puts the fourth view back on that plane. A double-click on the
   // centre puts all three back to true axial, coronal and sagittal.
   //
@@ -1587,9 +1627,22 @@
       .vt-mpr-svg .vt-line { transition: stroke-width 120ms ease, opacity 120ms ease; }
       .vt-mpr-svg g:hover > .vt-line { stroke-width: 2px; opacity: 1; }
       html:not(.vt-mpr-drag):not(.vt-shift):not(.vt-handed) .TileView_IV[data-vt-tumble],
-      html:not(.vt-mpr-drag):not(.vt-shift):not(.vt-handed) .TileView_IV[data-vt-tumble] *:not(.vt-four):not(.vt-four *):not(button):not(input):not(select):not(a) {
+      html:not(.vt-mpr-drag):not(.vt-shift):not(.vt-handed) .TileView_IV[data-vt-tumble] *:not(.vt-four):not(.vt-four *):not(.vt-obar):not(.vt-obar *):not(button):not(input):not(select):not(a) {
+        cursor: ns-resize !important; }
+      html.vt-shift:not(.vt-mpr-drag):not(.vt-handed) .TileView_IV[data-vt-tumble][data-vt-zone="c"],
+      html.vt-shift:not(.vt-mpr-drag):not(.vt-handed) .TileView_IV[data-vt-tumble][data-vt-zone="c"] *:not(.vt-four):not(.vt-four *):not(.vt-obar):not(.vt-obar *):not(button):not(input):not(select):not(a) {
         cursor: var(--vt-tumble-cursor, grab) !important; }
+      html.vt-shift:not(.vt-mpr-drag):not(.vt-handed) .TileView_IV[data-vt-tumble][data-vt-zone="p"],
+      html.vt-shift:not(.vt-mpr-drag):not(.vt-handed) .TileView_IV[data-vt-tumble][data-vt-zone="p"] *:not(.vt-four):not(.vt-four *):not(.vt-obar):not(.vt-obar *):not(button):not(input):not(select):not(a) {
+        cursor: var(--vt-spin-cursor, grab) !important; }
       html.vt-mpr-drag, html.vt-mpr-drag * { cursor: var(--vt-drag-cursor, grabbing) !important; }
+      /* The fourth view's own scroll bar (the viewer shows none there). */
+      .vt-obar { position: absolute; left: 4px; top: 20%; height: 60%; width: 18px; z-index: 501; cursor: pointer !important; opacity: 0.7; transition: opacity 120ms ease; }
+      .vt-obar:hover, html.vt-obar-drag .vt-obar { opacity: 1; }
+      .vt-obar::before { content: ''; position: absolute; left: 8px; top: 0; bottom: 0; width: 2px; border-radius: 1px; background: rgba(199, 210, 224, 0.4); }
+      .vt-obar > i { position: absolute; left: 3px; width: 12px; height: 22px; margin-top: -11px; box-sizing: border-box; border-radius: 4px;
+        background: ${C.hover}; border: 1px solid ${C.edge}; cursor: ns-resize !important; }
+      .TileView_IV:not([data-vt-tumble]) > .vt-obar { display: none; }
       .vt-four { --g: 0; position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 2147483000;
         display: flex; align-items: center; padding: calc(3px + 3px * var(--g)); border-radius: 12px; cursor: pointer;
         background: rgba(16, 22, 30, calc(0.55 + 0.33 * var(--g))); font: 500 calc(13px + 4px * var(--g))/1 ${SANS}; color: #A9B6C6;
@@ -1745,6 +1798,8 @@
       return true;
     }
     const fourLast = new WeakMap();
+    // Fast scroll speeds (menu: slow to fastest), millimetres per pixel.
+    const SCROLL_MM = [0.25, 0.5, 1, 2];
     // Where a tile's plane T meets plane (n, p): a point on the line (the
     // nearest to X) and its direction, or null if they are parallel.
     function meet(T, n, p, X) {
@@ -2335,8 +2390,12 @@
     }
     // Tiles where a drag tumbles the set (the fourth tile of each MPR).
     const tumbleTiles = new Map(), tumbleSeen = new Set();
+    // Where the crosshair was when each MPR was first seen (for Reset).
+    const firstC = new WeakMap();
     function dropTumble(te) {
       te.removeAttribute('data-vt-tumble');
+      const ob = te.querySelector(':scope > .vt-obar');
+      if (ob) ob.remove();
       if (te.getAttribute('data-vt-mpr') === 'Oblique') te.removeAttribute('data-vt-mpr');
       tumbleTiles.delete(te);
     }
@@ -2350,11 +2409,11 @@
     }
 
     // Back to true axial, coronal and sagittal, through the current centre.
-    function resetFrame(fvm) {
+    function resetFrame(fvm, at) {
       const V = NS(), g = frameGeom(fvm);
       if (!g) return;
       oblOf.delete(fvm);
-      const C = centreOf(g);
+      const C = at || centreOf(g);
       for (const k of NAMES) {
         const r = g[k].r;
         const v = new V.Vector(), u = new V.Vector();
@@ -2408,6 +2467,65 @@
       for (const [, rec] of tiles) rec.hash = '';
       return true;
     }
+    // How far the fourth view's plane can move along its normal from where
+    // it is, either way, inside the scan (halving to the edge, to 0.1 mm).
+    function reach(O, base, n) {
+      const inside = (k) => quiet(() => O.tr.isVolumePoint(asP(add(base, mul(n, k))))) !== false;
+      if (!inside(0)) return null;
+      const edge = (sgn) => {
+        let lo = 0, hi = 50;
+        while (inside(sgn * hi) && hi < 4000) { lo = hi; hi *= 2; }
+        if (hi >= 4000) return null;
+        for (let i = 0; i < 16; i++) { const mid = (lo + hi) / 2; if (inside(sgn * mid)) lo = mid; else hi = mid; }
+        return sgn * lo;
+      };
+      const a = edge(-1), b = edge(1);
+      return a === null || b === null || b - a < 1 ? null : { a, b };
+    }
+    // The bar's top is where a drag up goes (the menu's way).
+    const barUp = () => (prefs.scroll.up === 'flip' ? -1 : 1);
+    // Measured from where a scroll moves from: a tumbled plane's own
+    // centre, otherwise the crosshair (the picked plane moves with it).
+    const barBase = (g, fvm) => (oblOf.get(fvm) ? g.Oblique.p : centreOf(g));
+    function placeBar(te, g, fvm) {
+      let bar = te.querySelector(':scope > .vt-obar');
+      const O = g.Oblique;
+      const r = O && reach(O, barBase(g, fvm), O.n);
+      if (!r) { if (bar) bar.style.display = 'none'; return; }
+      if (!bar) { bar = document.createElement('div'); bar.className = 'vt-obar'; bar.title = 'Scroll'; bar.innerHTML = '<i></i>'; te.appendChild(bar); }
+      bar.style.display = '';
+      const f = barUp() > 0 ? -r.a / (r.b - r.a) : r.b / (r.b - r.a);
+      const th = bar.firstChild, top = (Math.max(0, Math.min(1, f)) * 100).toFixed(2) + '%';
+      if (th.style.top !== top) th.style.top = top;
+    }
+    // The Reset button over the fourth view (Shift held): the four views
+    // back to equal sizes, the viewer's own reset (as Shift+R) for each of
+    // them, for pan, zoom and window, then the planes back to true axial, coronal and sagittal
+    // through where the crosshair was when this MPR opened, and the fourth
+    // view back to its picked plane.
+    resetHook = (te) => {
+      if (!enabled || drag) return;
+      const fvm = tumbleTiles.get(te);
+      if (!fvm) return;
+      const V = NS();
+      split.x = 0.5; split.y = 0.5;
+      saveSplit();
+      quiet(() => relayout(fvm));
+      const eh = quiet(() => V.MainViewModel.getInstance().getEventHandler());
+      for (const t of quiet(() => fvm.getTileViewModelArray()) || []) {
+        quiet(() => eh.executeActionByType(V.ActionMessageType.ResetAll, V.ViewType.Tile, null, null, t));
+      }
+      // The planes after the viewer's own reset has run (it may take a
+      // moment, and may set planes of its own): again a little later.
+      const planes = () => {
+        if (drag) return;
+        try { resetFrame(fvm, firstC.get(fvm)); } catch (err) { console.warn('Viewer tweaks: reset planes', err); }
+        for (const [, rec] of tiles) rec.hash = '';
+        scan();
+      };
+      setTimeout(planes, 60);
+      setTimeout(planes, 500);
+    };
     // A face of the orientation cube clicked over the fourth view: show the
     // true plane for that face through the crosshair centre.
     cubeFaceHook = (te, plane) => {
@@ -2915,6 +3033,7 @@
           if (g.byObl) mprFrames.add(quiet(() => g.byObl.getTileView().getTileViewportDiv().closest('.TileView_IV')));
           quiet(() => acsMPR(g, fvm));
           const C = centreOf(g);
+          if (!firstC.has(fvm) && C.every(Number.isFinite)) firstC.set(fvm, C);
           for (const k of NAMES) draw(k, g, C, fvm, busy);
           if (g.byObl) {
             // While it previews an export its plane is the export's; its bar
@@ -2926,7 +3045,7 @@
             fourDivs.add(fd);
             const fc = fd && fd.querySelector(':scope > .vt-four');
             if (fc) fc.classList.toggle('vt-four-pv', pvOn);
-            // The fourth tile has no lines: dragging in it tumbles its plane.
+            // The fourth tile has no lines: dragging in it scrolls (Shift: tumbles or turns).
             const O = g.Oblique;
             if (O) {
               const te = O.div.closest('.TileView_IV') || O.div;
@@ -2934,6 +3053,7 @@
               if (busy || pvOn) te.removeAttribute('data-vt-tumble'); else te.setAttribute('data-vt-tumble', '');
               tumbleTiles.set(te, fvm);
               tumbleSeen.add(te);
+              if (!drag || drag.fvm !== fvm) quiet(() => placeBar(te, g, fvm));
             }
           }
         }
@@ -3016,11 +3136,72 @@
           setCrosshair(g, C0);
           quiet(() => V.ActionIntNavi3d.updateObliqueLineInAllViews(fvm));
           fvm.changedProperty(V.PropertyChangeType.Rotate, !!final);
+        } else if (act === 'tumble' && drag.kind === 'scroll') {
+          // Fast scroll: the fourth view's plane moves along its own
+          // normal, so many millimetres per pixel dragged up or down (the
+          // way and speed set in the menu). A tumbled plane moves on its
+          // own; otherwise the plane it shows moves, with the crosshair, as
+          // the wheel does there.
+          const s = drag.start.Oblique;
+          let d = (M[1] - drag.y0) * SCROLL_MM[prefs.scroll.speed - 1] * (prefs.scroll.up === 'flip' ? -1 : 1);
+          if (drag.bar) {
+            const B = drag.bar, f = Math.max(0, Math.min(1, (M[1] - B.grab - B.top) / B.h));
+            d = barUp() > 0 ? B.a + f * (B.b - B.a) : B.b - f * (B.b - B.a);
+          }
+          // Not past the end of the scan: as far as it goes inside (found
+          // by halving between the last step inside and this one).
+          const base = drag.tumbled ? s.p : C0;
+          const inside = (k) => quiet(() => g.Oblique.tr.isVolumePoint(asP(add(base, mul(s.n, k))))) !== false;
+          if (!inside(d)) {
+            let lo = drag.lastD || 0, hi = d;
+            if (inside(lo)) { for (let i = 0; i < 16; i++) { const mid = (lo + hi) / 2; if (inside(mid)) lo = mid; else hi = mid; } }
+            d = lo;
+          }
+          drag.lastD = d;
+          if (drag.bar) {
+            // The knob where the plane is (it stops at the end of the scan).
+            const B = drag.bar, f = barUp() > 0 ? (d - B.a) / (B.b - B.a) : (B.b - d) / (B.b - B.a);
+            const th = quiet(() => drag.g.byObl.getTileView().getTileViewportDiv().closest('.TileView_IV').querySelector(':scope > .vt-obar > i'));
+            if (th) th.style.top = (Math.max(0, Math.min(1, f)) * 100).toFixed(2) + '%';
+          }
+          let p1 = add(s.p, mul(s.n, d));
+          if (drag.tumbled) {
+            oblOf.set(fvm, { n: s.n, u: s.u, p: p1 });
+            quiet(() => setFourth(g, fvm, s.n, s.u, p1, false, p1));
+          } else {
+            // Where the picked plane can be (its nearest slice), so the
+            // fourth view and the crosshair go where it goes.
+            let C1 = add(C0, mul(s.n, d));
+            const Q = quiet(() => g[sel].r.getNearestSlabPosition(asP(C1)));
+            if (Q && [Q.x, Q.y, Q.z].every(Number.isFinite)) { const k = dot(sub([Q.x, Q.y, Q.z], C1), s.n); C1 = add(C1, mul(s.n, k)); p1 = add(p1, mul(s.n, k)); }
+            moveTo(g[sel].r, C1);
+            setCrosshair(g, C1);
+            quiet(() => setFourth(g, fvm, s.n, s.u, C1, false, p1));
+            fourLast.set(fvm, { wait: Date.now() + 800, from: dot(s.n, C1) });
+            fvm.changedProperty(V.PropertyChangeType.Intellilink, false);
+            propagate(g, fvm, null);
+          }
+          drag.sentAt = Date.now();
+          g.byObl.changedProperty(V.PropertyChangeType.Rotate, !!final);
+        } else if (act === 'tumble' && drag.kind === 'spin') {
+          // Turn the picture about the point at the tile's centre, keeping
+          // the plane: its up direction turns as the mouse goes round.
+          const { rt, dn } = drag.screen;
+          const axis = cross(dn, rt);
+          const theta = Math.atan2(M[1] - drag.box.cy, M[0] - drag.box.cx) - drag.a0;
+          const s = drag.start.Oblique, P0 = drag.pivot;
+          const n1 = unit(rot(s.n, axis, theta)), u1 = rot(s.u, axis, theta);
+          const p1 = add(P0, rot(sub(s.p, P0), axis, theta));
+          oblOf.set(fvm, { n: n1, u: u1, p: p1 });
+          quiet(() => setFourth(g, fvm, n1, u1, p1, false, p1));
+          drag.sentAt = Date.now();
+          g.byObl.changedProperty(V.PropertyChangeType.Rotate, !!final);
         } else if (act === 'tumble') {
           // Free-hand tumble in the fourth tile: its plane alone turns about
-          // the crosshair centre so the volume follows the mouse, like a
-          // trackball (a drag across the tile is about half a turn). The
-          // other three stay; its line in them shows where it now cuts.
+          // the point at the tile's centre so the volume follows the mouse,
+          // like a trackball (a drag across the tile is about half a turn).
+          // The other three stay; its line in them shows where it now cuts.
+          const P0 = drag.pivot;
           const ex = M[0] - drag.x0, ey = M[1] - drag.y0, len = Math.hypot(ex, ey);
           const { rt, dn, size } = drag.screen;
           const toViewer = cross(dn, rt);
@@ -3028,7 +3209,7 @@
           const theta = -len * Math.PI / size; // turning the plane the other way turns the volume this way
           const s = drag.start.Oblique;
           const n1 = unit(rot(s.n, axis, theta)), u1 = rot(s.u, axis, theta);
-          const p1 = add(C0, rot(sub(s.p, C0), axis, theta));
+          const p1 = add(P0, rot(sub(s.p, P0), axis, theta));
           oblOf.set(fvm, { n: n1, u: u1, p: p1 });
           quiet(() => setFourth(g, fvm, n1, u1, p1, false, p1));
           drag.sentAt = Date.now();
@@ -3382,36 +3563,80 @@
     window.addEventListener('blur', unhand);
 
     // Left-drag in the fourth tile (not on its projection bar or a button):
-    // tumble. The viewer sees none of it (while it holds a press of its own
-    // it holds back renders); a plain click is handed to it on release.
+    // a fast scroll through its slices, as the wheel does. With Shift held,
+    // a drag in the middle (the box inside the outer third) tumbles its
+    // plane about the point at the tile's centre (the centre cross, so it
+    // follows a pan), and a drag nearer the edge turns the picture about
+    // that point without changing the plane. The viewer sees none of it
+    // (while it holds a press of its own it holds back renders); a plain
+    // click is handed to it on release.
+    const zoneBox = (te) => { const r = te.getBoundingClientRect(); return { r, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; };
+    const inMiddle = (b, x, y) => Math.abs(x - b.cx) <= b.r.width * 0.325 && Math.abs(y - b.cy) <= b.r.height * 0.325;
+    const spinCursor = (b, x, y) => cursorFor('rotate', Math.atan2(y - b.cy, x - b.cx) * 180 / Math.PI);
+    let zoneTile = null;
+    window.addEventListener('mousemove', (e) => {
+      if (drag) return;
+      const t = e.target;
+      const te = e.shiftKey && t && t.closest ? t.closest('.TileView_IV[data-vt-tumble]') : null;
+      if (zoneTile && zoneTile !== te) { zoneTile.removeAttribute('data-vt-zone'); zoneTile.style.removeProperty('--vt-spin-cursor'); zoneTile = null; }
+      if (!te) return;
+      zoneTile = te;
+      const b = zoneBox(te), mid = inMiddle(b, e.clientX, e.clientY);
+      if (te.getAttribute('data-vt-zone') !== (mid ? 'c' : 'p')) te.setAttribute('data-vt-zone', mid ? 'c' : 'p');
+      if (!mid) te.style.setProperty('--vt-spin-cursor', spinCursor(b, e.clientX, e.clientY));
+    }, { capture: true, passive: true });
     window.addEventListener('mousedown', (e) => {
       // The second press of a double-click handed to the viewer: let it through.
       if (passNext) { passNext = false; return; }
-      if (synthDown || !enabled || drag || exp.on || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (synthDown || !enabled || drag || exp.on || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey) return;
       const t = e.target;
       const te = t && t.closest ? t.closest('.TileView_IV[data-vt-tumble]') : null;
       if (!te || t.closest('.vt-four, button, input, select, a') || toolBusy()) return;
       const fvm = tumbleTiles.get(te);
       const g = fvm && quiet(() => frameGeom(fvm));
       const O = g && g.Oblique;
-      if (!O || !O.div.contains(t) && O.div !== t && !t.contains(O.div)) return;
+      const onBar = t.closest('.vt-obar');
+      if (!O || !onBar && !O.div.contains(t) && O.div !== t && !t.contains(O.div)) return;
+      const b = zoneBox(te);
+      const kind = onBar || !e.shiftKey ? 'scroll' : inMiddle(b, e.clientX, e.clientY) ? 'tumble' : 'spin';
       const setup = quiet(() => {
         const C0 = centreOf(g);
-        if (O.tr.isVolumePoint && O.tr.isVolumePoint(asP(C0)) === false) return null;
+        // The point at the tile's centre (under the centre cross).
+        const P0 = mousePatient(O, { clientX: b.cx, clientY: b.cy });
+        if (kind !== 'scroll' && O.tr.isVolumePoint && O.tr.isVolumePoint(asP(P0)) === false) return null;
         // The tile's screen right and down directions, in the patient.
-        const P0 = toPatient(O.tr, O.w / 2, O.h / 2);
-        const rt = unit(sub(toPatient(O.tr, O.w / 2 + 1, O.h / 2), P0));
-        const dn = unit(sub(toPatient(O.tr, O.w / 2, O.h / 2 + 1), P0));
-        return [...rt, ...dn].every(Number.isFinite) ? { C0, rt, dn } : null;
+        const Q = toPatient(O.tr, O.w / 2, O.h / 2);
+        const rt = unit(sub(toPatient(O.tr, O.w / 2 + 1, O.h / 2), Q));
+        const dn = unit(sub(toPatient(O.tr, O.w / 2, O.h / 2 + 1), Q));
+        return [...rt, ...dn, ...P0, ...C0].every(Number.isFinite) ? { C0, P0, rt, dn } : null;
       });
       if (!setup) return;
-      const { C0, rt, dn } = setup;
+      const { C0, P0, rt, dn } = setup;
+      const ob = oblOf.get(fvm);
+      // The scroll bar: the plane goes where the mouse is along it (a press
+      // on the track jumps there; the knob follows the mouse).
+      let bar = null;
+      if (onBar) {
+        const rr = quiet(() => reach(O, barBase(g, fvm), O.n)), br = onBar.getBoundingClientRect();
+        if (!rr) return;
+        const th = onBar.firstChild.getBoundingClientRect();
+        const grab = e.target === onBar.firstChild ? e.clientY - (th.top + th.height / 2) : 0;
+        bar = { a: rr.a, b: rr.b, top: br.top, h: br.height || 1, grab };
+      }
       drag = {
-        g, fvm, tile: 'Oblique', src: 'Oblique', C0, act: 'tumble', plane: null, moved: false,
-        x0: e.clientX, y0: e.clientY, sx0: e.screenX, sy0: e.screenY, target: t, oblP: O.p, screen: { rt, dn, size: Math.max(120, Math.min(O.w, O.h)) },
+        g, fvm, tile: 'Oblique', src: 'Oblique', C0, act: 'tumble', kind, pivot: P0, tumbled: !!ob, plane: null, moved: !!bar, bar,
+        x0: e.clientX, y0: e.clientY, sx0: e.screenX, sy0: e.screenY, target: t, oblP: O.p, box: b, a0: Math.atan2(e.clientY - b.cy, e.clientX - b.cx),
+        screen: { rt, dn, size: Math.max(120, Math.min(O.w, O.h)) },
         start: { ...Object.fromEntries(NAMES.map((k) => [k, { n: g[k].n, u: g[k].u, p: g[k].p }])), Oblique: { n: O.n, u: O.u, p: O.p } }
       };
       swallow(e);
+      if (bar) {
+        busyRender(true);
+        document.documentElement.style.setProperty('--vt-drag-cursor', 'ns-resize');
+        document.documentElement.classList.add('vt-mpr-drag', 'vt-obar-drag');
+        pending = [e.clientX, e.clientY];
+        if (!raf2) raf2 = requestAnimationFrame(() => apply(false));
+      }
     }, true);
 
     window.addEventListener('mousedown', (e) => {
@@ -3473,7 +3698,7 @@
         try { localStorage.setItem('vt-mpr-sel', sel); } catch (err) { /* storage unavailable */ }
         for (const [, rec] of tiles) rec.hash = '';
       }
-      document.documentElement.classList.remove('vt-mpr-drag');
+      document.documentElement.classList.remove('vt-mpr-drag', 'vt-obar-drag');
       document.documentElement.style.removeProperty('--vt-drag-cursor');
       scan();
     }
@@ -3489,9 +3714,10 @@
           if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
           drag.moved = true;
           busyRender(true);
-          document.documentElement.style.setProperty('--vt-drag-cursor', cursorFor('tumble', 0));
           document.documentElement.classList.add('vt-mpr-drag');
         }
+        document.documentElement.style.setProperty('--vt-drag-cursor', drag.kind === 'scroll' ? 'ns-resize'
+          : drag.kind === 'spin' ? spinCursor(drag.box, e.clientX, e.clientY) : cursorFor('tumble', 0));
         pending = [e.clientX, e.clientY];
         // Each step is four renders on the server: send one about every
         // 70 ms (as the viewer does for its own tumble) so they don't
@@ -4987,6 +5213,14 @@
       -webkit-mask: ${svgUrl('M9 5l7 7-7 7', 'black')} center / contain no-repeat; mask: ${svgUrl('M9 5l7 7-7 7', 'black')} center / contain no-repeat; }
     #vt-prefs .vt-kbtn[aria-expanded="true"]::before { rotate: 90deg; }
     #vt-prefs .vt-kbtn .vt-kn { margin-left: auto; color: #7F8EA3; }
+    #vt-prefs .vt-fs { margin-top: 4px; padding: 8px; border-top: 1px solid #1F2A38; }
+    #vt-prefs .vt-fs.vt-dis { opacity: 0.4; pointer-events: none; }
+    #vt-prefs .vt-seg { display: flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 12px; color: #8C9AAE; }
+    #vt-prefs .vt-seg span { width: 56px; flex: none; }
+    #vt-prefs .vt-seg button { all: unset; box-sizing: border-box; padding: 3px 7px; border-radius: 6px; border: 1px solid #2A3646; color: #C9D3E0; cursor: pointer; font-size: 12px; }
+    #vt-prefs .vt-seg button:hover { background: #1F2A38; }
+    #vt-prefs .vt-seg button:focus-visible { box-shadow: 0 0 0 2px rgba(91, 155, 255, 0.5); }
+    #vt-prefs .vt-seg button[aria-pressed="true"] { background: #5B9BFF; border-color: #5B9BFF; color: #0A0E13; }
     #vt-prefs .vt-klist { display: none; }
     #vt-prefs .vt-kbtn[aria-expanded="true"] + .vt-klist { display: block; }
     #vt-prefs .vt-klist label { padding: 5px 8px 5px 50px; }
@@ -5120,6 +5354,9 @@
     const m = document.getElementById('vt-prefs');
     if (m) {
       for (const i of m.querySelectorAll('input[data-k]')) i.checked = !!prefs[i.dataset.k];
+      for (const sb of m.querySelectorAll('.vt-seg button')) sb.setAttribute('aria-pressed', String(sb.dataset.up ? prefs.scroll.up === sb.dataset.up : prefs.scroll.speed === Number(sb.dataset.speed)));
+      const sc = m.querySelector('.vt-fs');
+      if (sc) sc.classList.toggle('vt-dis', !want('mpr'));
       // Kept clear: greyed while Understated text (or the new look) is off.
       const kOff = !prefs.skin || !prefs.quiet;
       for (const i of m.querySelectorAll('input[data-keep]')) { i.checked = !!prefs.keep[i.dataset.keep]; i.disabled = kOff; }
@@ -5145,6 +5382,9 @@
     const row = (k, t, d, cls) => `<label${cls}><input type="checkbox" data-k="${k}"><span class="vt-cb" aria-hidden="true"></span><span><span class="vt-t">${t}</span><span class="vt-d">${d}</span></span></label>`;
     m.innerHTML = '<div class="vt-h"><span>Viewer tweaks</span><span class="vt-v">' + VERSION + '</span></div>' +
       FEATURES.map(([k, t, d]) => row(k, t, d, '') + SUBS.filter((x) => x[1] === k).map(([sk, , st, sd]) => row(sk, st, sd, ' class="vt-sub"')).join('')).join('') +
+      '<div class="vt-fs"><div class="vt-t">Fast scroll</div><div class="vt-d">Dragging in the bottom-left MPR view</div>' +
+      '<div class="vt-seg" role="group" aria-label="Drag up"><span>Drag up</span><button type="button" data-up="wheel">as wheel up</button><button type="button" data-up="flip">as wheel down</button></div>' +
+      '<div class="vt-seg" role="group" aria-label="Speed"><span>Speed</span>' + ['Slow', 'Medium', 'Fast', 'Fastest'].map((t, i) => `<button type="button" data-speed="${i + 1}">${t}</button>`).join('') + '</div></div>' +
       '<div class="vt-f"></div>';
     // Kept clear, folded under Understated text.
     const q = m.querySelector('input[data-k="quiet"]');
@@ -5158,6 +5398,14 @@
       kb.addEventListener('click', (e) => { e.preventDefault(); kb.setAttribute('aria-expanded', kb.getAttribute('aria-expanded') === 'true' ? 'false' : 'true'); });
     }
     block(m);
+    m.addEventListener('click', (e) => {
+      const sb = e.target.closest && e.target.closest('.vt-seg button');
+      if (!sb) return;
+      e.preventDefault();
+      if (sb.dataset.up) prefs.scroll.up = sb.dataset.up;
+      if (sb.dataset.speed) prefs.scroll.speed = Number(sb.dataset.speed);
+      applyPrefs();
+    });
     m.addEventListener('change', (e) => {
       const kp = e.target.closest('input[data-keep]');
       if (kp) { prefs.keep[kp.dataset.keep] = kp.checked; applyPrefs(); return; }

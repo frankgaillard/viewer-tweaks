@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.48.0
+// @version      0.49.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.48.0';
+  const VERSION = '0.49.0';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -1362,38 +1362,59 @@
   let cubeEl = null, svgEl = null, msgEl = null, curTile = null, shiftOn = false, raf = 0;
   // Set by the MPR tools: turns a 2x2 MPR's fourth view to a face's plane.
   let cubeFaceHook = null;
-  // Set by the MPR code: the Reset button, shown over the fourth view.
-  let resetHook = null, resetEl = null;
+  // Set by the MPR code: Reset, Max and Min, shown at the bottom left of
+  // the view under the mouse while Shift is held. toolHook.state(tile)
+  // says which apply there; toolHook.run(kind, tile) does one.
+  let toolHook = null, toolsEl = null, toolTile = null;
   const RESET_PX = 34;
   addStyle(`
-    #vt-reset { position: fixed; z-index: 2147483000; display: none; width: ${RESET_PX}px; height: ${RESET_PX}px; box-sizing: border-box;
+    #vt-tools { position: fixed; z-index: 2147483000; display: none; gap: 6px; }
+    #vt-tools.vt-on { display: flex; }
+    #vt-tools > div { width: ${RESET_PX}px; height: ${RESET_PX}px; box-sizing: border-box; display: grid;
       place-content: center; border-radius: 8px; border: 1px solid ${C.bg2}; background: rgba(1, 28, 51, 0.75); cursor: pointer; }
-    #vt-reset.vt-on { display: grid; }
-    #vt-reset:hover { background: ${C.sel}; }
-    #vt-reset svg { display: block; }
+    #vt-tools > div:hover { background: ${C.sel}; }
+    #vt-tools > div.vt-dis { opacity: 0.3; pointer-events: none; }
+    #vt-tools svg { display: block; }
   `);
-  function ensureReset() {
-    if (resetEl || !document.body) return;
-    resetEl = document.createElement('div');
-    resetEl.id = 'vt-reset';
-    resetEl.setAttribute('role', 'button');
-    resetEl.title = 'Reset: planes, pan, zoom and window back to how the MPR opened';
-    resetEl.innerHTML = `<svg xmlns="${SVGNS}" width="20" height="20" viewBox="0 0 20 20"><path d="M4.5 10a5.5 5.5 0 1 0 1.8-4.1" fill="none" stroke="#E3EAF3" stroke-width="1.8" stroke-linecap="round"/><path d="M3.2 3.2V7.4H7.4" fill="none" stroke="#E3EAF3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-    for (const t of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel', 'pointerdown', 'pointerup']) {
-      resetEl.addEventListener(t, (e) => { e.stopPropagation(); if (t !== 'wheel') e.preventDefault(); });
+  const TOOL_SVG = (d) => `<svg xmlns="${SVGNS}" width="20" height="20" viewBox="0 0 20 20"><path d="${d}" fill="none" stroke="#E3EAF3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const TOOLS = [
+    ['reset', 'vt-reset', 'Reset: back to how it opened (planes, pan, zoom, window and pane sizes)', 'M4.5 10a5.5 5.5 0 1 0 1.8-4.1M3.2 3.2V7.4H7.4'],
+    ['max', 'vt-max', 'Max: this view alone in the window, then (in an MPR) this plane alone', 'M3 8V3H8M12 3H17V8M17 12V17H12M8 17H3V12'],
+    ['min', 'vt-min', 'Min: back to the four planes, then back to all the views', 'M3 8H8V3M12 3V8H17M17 12H12V17M8 17V12H3']
+  ];
+  function ensureTools() {
+    if (toolsEl || !document.body) return;
+    toolsEl = document.createElement('div');
+    toolsEl.id = 'vt-tools';
+    for (const [kind, id, title, d] of TOOLS) {
+      const b = document.createElement('div');
+      b.id = id; b.dataset.tool = kind; b.title = title; b.setAttribute('role', 'button');
+      b.innerHTML = TOOL_SVG(d);
+      toolsEl.appendChild(b);
     }
-    resetEl.addEventListener('click', () => { if (resetHook && curTile) { try { resetHook(curTile); } catch (err) { console.warn('Viewer tweaks: reset', err); } } });
-    document.body.appendChild(resetEl);
+    for (const t of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel', 'pointerdown', 'pointerup']) {
+      toolsEl.addEventListener(t, (e) => { e.stopPropagation(); if (t !== 'wheel') e.preventDefault(); });
+    }
+    toolsEl.addEventListener('click', (e) => {
+      const b = e.target && e.target.closest ? e.target.closest('[data-tool]') : null;
+      if (!b || !toolHook || !toolTile) return;
+      try { toolHook.run(b.dataset.tool, toolTile); } catch (err) { console.warn('Viewer tweaks: ' + b.dataset.tool, err); }
+      // The views change size: follow them.
+      for (const ms of [300, 1200, 3000]) setTimeout(kick, ms);
+    });
+    document.body.appendChild(toolsEl);
   }
-  function placeReset(ok) {
-    if (!resetEl) ensureReset();
-    if (!resetEl) return;
-    const on = !!(ok && resetHook && curTile.hasAttribute('data-vt-tumble'));
-    resetEl.classList.toggle('vt-on', on);
-    if (!on) return;
-    const r = curTile.getBoundingClientRect();
-    resetEl.style.left = (r.left + 14) + 'px';
-    resetEl.style.top = (r.bottom - RESET_PX - 40) + 'px';
+  function placeTools(ok) {
+    if (!toolsEl) ensureTools();
+    if (!toolsEl) return;
+    let st = null;
+    if (ok && toolHook) { try { st = toolHook.state(toolTile); } catch (err) { st = null; } }
+    toolsEl.classList.toggle('vt-on', !!st);
+    if (!st) return;
+    for (const b of toolsEl.children) b.classList.toggle('vt-dis', !st[b.dataset.tool]);
+    const r = toolTile.getBoundingClientRect();
+    toolsEl.style.left = (r.left + 28) + 'px';
+    toolsEl.style.top = (r.bottom - RESET_PX - 40) + 'px';
   }
   let lastKey = '', menuTile = null;
 
@@ -1491,7 +1512,7 @@
     if (!cubeEl) return;
     const ok = shiftOn && want('mpr') && curTile && curTile.isConnected && draw(curTile);
     cubeEl.classList.toggle('vt-on', !!ok);
-    placeReset(shiftOn && want('mpr') && curTile && curTile.isConnected);
+    placeTools(shiftOn && want('mpr') && toolTile && toolTile.isConnected);
     if (ok) raf = requestAnimationFrame(update);         // follow tumbling live
   }
   const kick = () => { if (!raf) raf = requestAnimationFrame(update); };
@@ -1566,9 +1587,10 @@
   window.addEventListener('keyup', (e) => { if (e.key === 'Shift') setShift(e.shiftKey); }, true);
   window.addEventListener('mousemove', (e) => {
     const t = e.target;
-    if (!(cubeEl && cubeEl.contains(t)) && !(resetEl && resetEl.contains(t))) {
+    if (!(cubeEl && cubeEl.contains(t)) && !(toolsEl && toolsEl.contains(t))) {
       const tile = t && t.closest ? t.closest('.TileView_IV') : null;
       curTile = tile && tile.querySelector(':scope > .Localizer_LC_IV') ? tile : null;
+      toolTile = tile;
     }
     if (e.shiftKey !== shiftOn) setShift(e.shiftKey); else kick();
   }, { capture: true, passive: true });
@@ -2363,12 +2385,28 @@
           const grp = el('g', {}, svg), { x, y, dx, dy } = oline;
           const d = `M${x - dx * L},${y - dy * L}L${x + dx * L},${y + dy * L}`;
           el('path', { d, class: 'vt-line', stroke: COL.Oblique, 'stroke-width': 1.8, opacity: 0.95, fill: 'none' }, grp);
+          // As the other lines: from its point nearest the centre, the inner
+          // half of each arm (to half way to the tile edge) moves the plane
+          // across, the outer half turns it; a short tick marks the change.
           // Not grabbable near the centre, where the other lines' handles are.
           const near = Math.hypot(x - c2[0], y - c2[1]) < CENTRE_R + 4;
-          const arm = (sgn) => { const a = near ? CENTRE_R + 4 : 0; return `M${x + dx * a * sgn},${y + dy * a * sgn}L${x + dx * L * sgn},${y + dy * L * sgn}`; };
+          const edge = (sx, sy) => {
+            const tx = sx > 1e-9 ? (T.w - x) / sx : sx < -1e-9 ? -x / sx : Infinity;
+            const ty = sy > 1e-9 ? (T.h - y) / sy : sy < -1e-9 ? -y / sy : Infinity;
+            return Math.min(tx, ty);
+          };
+          const seg = (a, b) => `M${x + dx * a},${y + dy * a}L${x + dx * b},${y + dy * b}`;
+          const ids = { 'data-tile': plane, 'data-src': name, 'data-plane': 'Oblique' };
           for (const sgn of [1, -1]) {
-            el('path', { d: arm(sgn), stroke: 'transparent', 'stroke-width': 9, fill: 'none', 'data-act': 'orotate',
-              style: 'cursor:' + cursorFor('rotate', deg(dx * sgn, dy * sgn)), 'data-tile': plane, 'data-src': name, 'data-plane': 'Oblique' }, grp);
+            const a = near ? CENTRE_R + 4 : 0, te = edge(dx * sgn, dy * sgn);
+            const mid = sgn * Math.max(a + 10, Number.isFinite(te) ? Math.max(0, te) / 2 : 0);
+            const m = [x + dx * mid, y + dy * mid];
+            el('path', { d: `M${m[0] - dy * TICK},${m[1] + dx * TICK}L${m[0] + dy * TICK},${m[1] - dx * TICK}`,
+              stroke: COL.Oblique, 'stroke-width': 1.5, opacity: 0.9, fill: 'none', class: 'vt-tick' }, grp);
+            el('path', { d: seg(sgn * a, mid), stroke: 'transparent', 'stroke-width': 9, fill: 'none', 'data-act': 'omove',
+              style: 'cursor:' + cursorFor('move', deg(dx, dy)), ...ids }, grp);
+            el('path', { d: seg(mid, sgn * L), stroke: 'transparent', 'stroke-width': 9, fill: 'none', 'data-act': 'orotate',
+              style: 'cursor:' + cursorFor('rotate', deg(dx * sgn, dy * sgn)), ...ids }, grp);
           }
         }
         const cg = el('g', {}, svg);
@@ -2498,15 +2536,13 @@
       const th = bar.firstChild, top = (Math.max(0, Math.min(1, f)) * 100).toFixed(2) + '%';
       if (th.style.top !== top) th.style.top = top;
     }
-    // The Reset button over the fourth view (Shift held): the four views
-    // back to equal sizes, the viewer's own reset (as Shift+R) for each of
-    // them, for pan, zoom and window, then the planes back to true axial, coronal and sagittal
-    // through where the crosshair was when this MPR opened, and the fourth
-    // view back to its picked plane.
-    resetHook = (te) => {
+    // Reset over any of an MPR's views (Shift held): the four views back
+    // to equal sizes, the viewer's own reset (as Shift+R) for each of them,
+    // for pan, zoom and window, then the planes back to true axial, coronal
+    // and sagittal through where the crosshair was when this MPR opened,
+    // and the fourth view back to its picked plane.
+    function resetMpr(fvm) {
       if (!enabled || drag) return;
-      const fvm = tumbleTiles.get(te);
-      if (!fvm) return;
       const V = NS();
       split.x = 0.5; split.y = 0.5;
       saveSplit();
@@ -2525,7 +2561,7 @@
       };
       setTimeout(planes, 60);
       setTimeout(planes, 500);
-    };
+    }
     // A face of the orientation cube clicked over the fourth view: show the
     // true plane for that face through the crosshair centre.
     cubeFaceHook = (te, plane) => {
@@ -3227,6 +3263,23 @@
           oblOf.set(fvm, { n: n1, u: u1, p: p1 });
           quiet(() => setFourth(g, fvm, n1, u1, p1, false, p1));
           g.byObl.changedProperty(V.PropertyChangeType.Rotate, !!final);
+        } else if (act === 'omove') {
+          // The fourth tile's line moved across in one of the three: its
+          // plane moves along its own normal as far as the mouse goes across
+          // the line (and no further than the end of the scan).
+          const s = drag.start.Oblique, P0 = drag.pivot;
+          let d = dot(sub(M, drag.M0), s.n);
+          const inside = (k) => quiet(() => T.tr.isVolumePoint(asP(add(P0, mul(s.n, k))))) !== false;
+          if (!inside(d)) {
+            let lo = drag.lastD || 0, hi = d;
+            if (inside(lo)) { for (let i = 0; i < 16; i++) { const mid = (lo + hi) / 2; if (inside(mid)) lo = mid; else hi = mid; } }
+            d = lo;
+          }
+          drag.lastD = d;
+          const p1 = add(s.p, mul(s.n, d));
+          oblOf.set(fvm, { n: s.n, u: s.u, p: p1 });
+          quiet(() => setFourth(g, fvm, s.n, s.u, p1, false, p1));
+          g.byObl.changedProperty(V.PropertyChangeType.Rotate, !!final);
         } else if (act === 'move') {
           const n = drag.start[plane].n;
           const C1 = add(C0, mul(n, dot(sub(M, drag.M0), n)));
@@ -3262,7 +3315,7 @@
     function busyRender(on) {
       if (!drag) return;
       const V = NS();
-      if (drag.act === 'rotate' || drag.act === 'orotate' || drag.act === 'tumble') quiet(() => V.UIMode.CURRENT.setIntModeDoing(on));
+      if (drag.act === 'rotate' || drag.act === 'orotate' || drag.act === 'omove' || drag.act === 'tumble') quiet(() => V.UIMode.CURRENT.setIntModeDoing(on));
       else quiet(() => drag.fvm.setScrollMode(on));
     }
 
@@ -3666,14 +3719,14 @@
       // Rotating about a centre outside the volume would give blank planes.
       if (act === 'rotate' && quiet(() => g[tile].tr.isVolumePoint(asP(C0))) === false) return;
       const ob = oblOf.get(fvm);
-      if (act === 'orotate' && (!ob || !g.Oblique || !g.byObl)) return;
+      if ((act === 'orotate' || act === 'omove') && (!ob || !g.Oblique || !g.byObl)) return;
       const M0 = mousePatient(g[src], e);
       drag = {
         g, fvm, tile, src, C0, act, plane: picked, M0,
         start: { ...Object.fromEntries(NAMES.map((k) => [k, { n: g[k].n, u: g[k].u, p: g[k].p }])), ...(ob ? { Oblique: { ...ob } } : {}) }
       };
       // The fourth tile's line turns about its point nearest the centre.
-      if (act === 'orotate') { const m = meet(g[src], ob.n, ob.p, C0); drag.pivot = m ? m.X : C0; }
+      if (act === 'orotate' || act === 'omove') { const m = meet(g[src], ob.n, ob.p, C0); drag.pivot = m ? m.X : C0; }
       busyRender(true);
       // Keep the same pointer for the whole drag, wherever the mouse goes.
       document.documentElement.style.setProperty('--vt-drag-cursor', hit.style.cursor || 'grabbing');
@@ -3690,7 +3743,7 @@
       const pick = !drag.dragged && drag.plane && drag.plane !== 'Oblique' && drag.src !== 'Oblique' && drag.act !== 'tumble' ? drag : null;
       if (!still) busyRender(false);
       if (pending) apply(true);
-      else if (drag.act === 'rotate' || drag.act === 'orotate' || (drag.act === 'tumble' && !still)) quiet(() => drag.fvm.changedProperty(NS().PropertyChangeType.Rotate, true));
+      else if (drag.act === 'rotate' || drag.act === 'orotate' || drag.act === 'omove' || (drag.act === 'tumble' && !still)) quiet(() => drag.fvm.changedProperty(NS().PropertyChangeType.Rotate, true));
       drag = null; pending = null;
       if (pick && oblOf.get(pick.fvm)) {
         oblOf.delete(pick.fvm);
@@ -3746,6 +3799,117 @@
         }));
       } catch (err) { /* nothing to hand over */ } finally { synthDown = false; }
     }
+    // The viewer's own double-click on a view (two quick presses, which it
+    // counts in its press handler): shows that view alone in the window, or
+    // all the views again. The script's own press handlers let these by.
+    function viewerOneUp(t) {
+      const d = quiet(() => t.getTileView().getTileViewportDiv());
+      if (!d || !d.isConnected) return false;
+      const r = d.getBoundingClientRect();
+      const x = r.left + Math.min(30, r.width / 4), y = r.top + r.height / 2;
+      const ev = (type, detail) => new MouseEvent(type, {
+        bubbles: true, cancelable: true, view: window, button: 0, buttons: type === 'mousedown' ? 1 : 0, detail,
+        clientX: x, clientY: y, screenX: x + window.screenX, screenY: y + window.screenY
+      });
+      const press = (n) => {
+        if (!d.isConnected) return;
+        synthDown = true;
+        try { for (const type of ['mousedown', 'mouseup', 'click']) d.dispatchEvent(ev(type, n)); }
+        catch (err) { /* nothing to hand over */ } finally { synthDown = false; }
+      };
+      press(1);
+      setTimeout(() => press(2), 60);
+      note('view alone / all views: handed to the viewer');
+      return true;
+    }
+    // Check every 100 ms until ok() (then go), for at most 6 s.
+    function whenReady(ok, go) {
+      const until = Date.now() + 6000;
+      const tick = () => { if (quiet(ok)) quiet(go); else if (Date.now() < until) setTimeout(tick, 100); else toolBusyUntil = 0; };
+      setTimeout(tick, 100);
+    }
+    // Where a view stands: alone in the window or not, a 2x2 MPR, or one
+    // plane of an MPR shown alone (by the script).
+    function viewState(te) {
+      const V = NS();
+      if (!V || !V.MainViewModel) return null;
+      const hit = quiet(() => tileAt(te));
+      if (!hit) return null;
+      const keys = quiet(() => hit.mvm.getFrameVMKeys().length) || 1;
+      const alone = (f) => keys === 1 || !!quiet(() => hit.mvm.isSingleMode(f));
+      const quad = hit.ts.length === 4 && !!quiet(() => hit.ts[0].isQuadrantView()) && !!quiet(() => frameGeom(hit.f));
+      const one = !!(single && single.f === hit.f && hit.ts.length === 1);
+      return { hit, keys, alone, maxed: alone(hit.f), quad, one, idx: hit.ts.indexOf(hit.t) };
+    }
+    // Busy from a Max or Min until its last step (so a quick second click
+    // cannot switch twice).
+    let toolBusyUntil = 0;
+    const switching = () => Date.now() < toolBusyUntil || (single && !single.applied && Date.now() - single.at < 10000) ||
+      document.documentElement.classList.contains('vt-switching');
+    // A later step of a Max or Min: only while still wanted, and never
+    // throwing into the page.
+    const later = (fn) => () => {
+      toolBusyUntil = 0;
+      if (!enabled || drag) return;
+      try { fn(); } catch (err) { console.warn('Viewer tweaks: max/min', err); }
+    };
+    toolHook = {
+      state(te) {
+        if (!enabled) return null;
+        const s = viewState(te);
+        if (!s) return null;
+        return { reset: true, max: !s.maxed || s.quad, min: s.one || (s.maxed && s.keys > 1) };
+      },
+      run(kind, te) {
+        if (!enabled || drag || toolBusy() || switching()) { note(kind, 'ignored: busy'); return; }
+        const s = viewState(te);
+        if (!s) return;
+        const V = NS(), f = s.hit.f;
+        if (kind === 'reset') {
+          if (s.quad) { resetMpr(f); return; }
+          const eh = quiet(() => V.MainViewModel.getInstance().getEventHandler());
+          for (const t of quiet(() => f.getTileViewModelArray()) || []) {
+            quiet(() => eh.executeActionByType(V.ActionMessageType.ResetAll, V.ViewType.Tile, null, null, t));
+          }
+          return;
+        }
+        // Up to this plane alone (the same as a double-click on it).
+        const up = () => {
+          const ts = f.getTileViewModelArray();
+          if (!ts || ts.length !== 4 || !ts[s.idx]) return;
+          const t = ts[s.idx], G = quiet(() => geom(t));
+          if (!G || !V.Action3d || typeof V.Action3d.switchTo3D !== 'function') return;
+          single = null; came = null;
+          goUp({ f, t, ts, mvm: s.hit.mvm }, G, s.idx);
+        };
+        if (kind === 'max') {
+          if (!s.maxed) {
+            if (!viewerOneUp(s.hit.t)) return;
+            toolBusyUntil = Date.now() + (s.quad ? 7000 : 800);
+            if (s.quad) whenReady(() => s.alone(f) && f.getTileViewModelArray().length === 4, () => setTimeout(later(up), 300));
+            else setTimeout(() => { toolBusyUntil = 0; }, 800);
+          } else if (s.quad) up();
+          return;
+        }
+        if (kind === 'min') {
+          // Then all the views again (once the four planes are back).
+          const out = () => {
+            came = null;
+            if (s.keys > 1 && s.alone(f)) {
+              const t = f.getTileViewModelArray()[0];
+              if (t && viewerOneUp(t)) { toolBusyUntil = Date.now() + 800; setTimeout(() => { toolBusyUntil = 0; }, 800); }
+            }
+          };
+          if (s.one) {
+            goDown(s.hit);
+            toolBusyUntil = Date.now() + 7000;
+            whenReady(() => f.getTileViewModelArray().length === 4 && !(single && !single.applied) &&
+              !document.documentElement.classList.contains('vt-switching'), () => setTimeout(later(out), 300));
+          } else out();
+        }
+      }
+    };
+
     // Keep the tumble's pointer moves from the viewer too.
     window.addEventListener('pointermove', (e) => {
       if (drag && drag.act === 'tumble') e.stopImmediatePropagation();

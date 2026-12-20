@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.46.2
+// @version      0.47.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.46.2';
+  const VERSION = '0.47.0';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -91,12 +91,12 @@
   const prefs = (() => {
     try {
       const o = JSON.parse(localStorage.getItem(PREF_KEY) || 'null');
-      if (o && typeof o === 'object') return { skin: o.skin !== false, mpr: o.mpr !== false, icons: o.icons !== false, quiet: o.quiet !== false, on: o.on !== false, keep: readKeep(o.keep) };
+      if (o && typeof o === 'object') return { skin: o.skin !== false, mpr: o.mpr !== false, icons: o.icons !== false, lock: o.lock !== false, quiet: o.quiet !== false, on: o.on !== false, keep: readKeep(o.keep) };
     } catch (e) { /* storage unavailable */ }
     // First run with this version: carry over the old separate switches.
     let skin = true, mpr = true;
     try { skin = localStorage.getItem('vt-skin-off') !== '1'; mpr = localStorage.getItem('vt-mpr-off') !== '1'; } catch (e) { /* storage unavailable */ }
-    return { skin, mpr, icons: true, quiet: true, on: true, keep: keepDefaults() };
+    return { skin, mpr, icons: true, lock: true, quiet: true, on: true, keep: keepDefaults() };
   })();
   const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) { /* storage unavailable */ } };
   const want = (k) => prefs.on && prefs[k];
@@ -173,7 +173,7 @@
     catch (e) { return !!e && e.name === 'InvalidModificationError'; }
   })();
   let idSheet = null;
-  const idOn = () => prefs.on && (prefs.skin || prefs.mpr || prefs.icons); // as the avocado's own "on" (FEATURES)
+  const idOn = () => prefs.on && (prefs.skin || prefs.mpr || prefs.icons); // the avocado's "on" for the features you can see (not Steady window)
   const syncId = () => {
     if (!idSheet) idSheet = addStyle('');
     const css = `.TileView_IV > .Layer_TO_IV { --vt-idfs: 1.3em; }
@@ -200,6 +200,7 @@
     markQuiet();
     markMpr();
     for (const h of mprHooks) { try { h(want('mpr')); } catch (e) { console.warn('Viewer tweaks: MPR switch', e); } }
+    try { syncLock(); } catch (e) { /* the timer tries again */ }
     if (typeof syncSwitch === 'function') syncSwitch();
     // The compare button and bars at once, not at the next second.
     if (typeof compareIcons === 'function') { try { compareIcons(); cmpBars(); } catch (e) { /* the interval tries again */ } }
@@ -5019,6 +5020,7 @@
   const FEATURES = [
     ['skin', 'New look', 'Colours, fonts, icons, quieter image text'],
     ['mpr', 'MPR tools', 'Linked planes, oblique tumble, projection bar, resizable 2x2'],
+    ['lock', 'Steady window, zoom and pan', 'The browser holds the cursor during these drags, so they cannot run away'],
     ['icons', 'Hide seldom used icons', 'Dictation, sign, skip, SR/PDF, comparison, chat, close, the dividers, each view\'s link icons and ruler'],
   ];
   // Options inside a feature: [key, parent, title, description].
@@ -5885,6 +5887,50 @@
     }
   };
   setInterval(keepNav, 300);
+  // ---- Steady window, zoom and pan ------------------------------------------
+  // During these drags the viewer measures each step from where the button
+  // was pressed, and relies on its helper to put the cursor back there
+  // after every step. When the helper stops doing so, each step counts the
+  // whole distance again and the drag runs away (probe 51, 2026-12-21:
+  // 19 to 38 times the mouse's movement). The viewer can instead use the
+  // browser's own pointer lock for them (its own option, off here), which
+  // measures each step by itself; switching that on cured it (test 50).
+  // Done by answering yes for these six drag modes in the viewer's own
+  // check, and only while the feature is on; any other answer is the
+  // viewer's. Speed: Frank found it fine as it is (2026-12-21).
+  // The six mode numbers are taken when the answer is put in, so it does
+  // not depend on finding the viewer during a drag. Taken off, the
+  // viewer's own check is put back exactly as it was.
+  let lockF = null, lockOrig = null, lockOwn = false, lockModes = [], lockReady = false;
+  const lockMine = function (mode) {
+    if (lockModes.includes(mode)) return true;
+    return lockOrig.apply(this, arguments);
+  };
+  const lockOff = () => {
+    if (lockF && lockF.shouldUseNativePtrLock === lockMine) {
+      if (lockOwn) lockF.shouldUseNativePtrLock = lockOrig; else delete lockF.shouldUseNativePtrLock;
+    }
+    lockF = null;
+  };
+  function syncLock() {
+    if (!lockReady) return;
+    if (!want('lock')) { lockOff(); return; }
+    const V = findNS();
+    const F = V && tryq(() => V.EventFilter.getInstance());
+    if (!F || typeof F.shouldUseNativePtrLock !== 'function' || F.shouldUseNativePtrLock === lockMine) return;
+    const M = V.UIModeType;
+    const modes = M ? [M.IntWL, M.IntZoom, M.IntPan, M.DMBwin, M.DMBzoom, M.DMBpan].filter((m) => typeof m === 'number') : [];
+    if (modes.length !== 6) return;
+    lockOff();
+    lockModes = modes;
+    lockOwn = Object.prototype.hasOwnProperty.call(F, 'shouldUseNativePtrLock');
+    lockOrig = F.shouldUseNativePtrLock;
+    F.shouldUseNativePtrLock = lockMine;
+    lockF = F;
+  }
+  lockReady = true;
+  setInterval(syncLock, 1000);
+  syncLock();
   window.addEventListener('keydown', (e) => {
     if (!(e.altKey && e.shiftKey && e.code === 'KeyL') || e.repeat) return;
     e.preventDefault();

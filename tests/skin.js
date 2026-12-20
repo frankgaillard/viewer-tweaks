@@ -24,7 +24,7 @@ await p.click('#vt-skin-btn');await p.waitForTimeout(300);check('avocado off',aw
 await p.click('#vt-skin-btn');await p.waitForTimeout(300);check('avocado on',await st(),{skin:true,svgs:3,pressed:'true'});
 await p.click('#vt-skin-more');await p.waitForTimeout(100);check('menu open',await st(),{menu:true,closeHidden:true});
 const boxes=await p.evaluate(()=>[...document.querySelectorAll('#vt-prefs > label .vt-cb')].map(b=>{const r=b.getBoundingClientRect();return Math.round(r.width)+'x'+Math.round(r.height)+' '+getComputedStyle(b).backgroundColor}));console.log('boxes',boxes);
-if(!(boxes.length===4&&boxes.every(x=>x.startsWith('16x16 rgb(91, 155, 255)'))))fails.push('boxes not drawn ticked: '+boxes);
+if(!(boxes.length===5&&boxes.every(x=>x.startsWith('16x16 rgb(91, 155, 255)'))))fails.push('boxes not drawn ticked: '+boxes);
 {const q=()=>p.evaluate(()=>{const l=document.querySelector('.TileView_IV > .Layer_TO_IV');return {loud:document.documentElement.classList.contains('vt-loud'),op:l?getComputedStyle(l).opacity:'-',dis:document.querySelector('#vt-prefs input[data-k="quiet"]').disabled,on:JSON.parse(localStorage.getItem('vt-prefs')||'{}').on}});
 let r=await q();console.log('quiet on',r);if(r.loud||r.dis)fails.push('quiet default: '+JSON.stringify(r));
 await p.click('#vt-prefs label:has(input[data-k="quiet"])');await p.waitForTimeout(200);r=await q();console.log('quiet off',r);
@@ -36,7 +36,7 @@ await p.click('#vt-prefs label:has(input[data-k="mpr"])');await p.waitForTimeout
 await p.mouse.click(450,600);await p.waitForTimeout(100);check('menu closed',await st(),{menu:false});
 await p.click('#vt-skin-btn');await p.waitForTimeout(300);check('look only off',await st(),{skin:false,svgs:0});
 await p.click('#vt-skin-btn');await p.waitForTimeout(300);check('look only on',await st(),{skin:true,svgs:0});
-await p.click('#vt-skin-more');await p.click('#vt-prefs label:has(input[data-k="skin"])');await p.click('#vt-prefs label:has(input[data-k="icons"])');await p.mouse.click(450,600);await p.waitForTimeout(300);
+await p.click('#vt-skin-more');await p.click('#vt-prefs label:has(input[data-k="skin"])');await p.click('#vt-prefs label:has(input[data-k="icons"])');await p.click('#vt-prefs label:has(input[data-k="lock"])');await p.mouse.click(450,600);await p.waitForTimeout(300);
 check('none ticked',await st(),{skin:false,svgs:0,closeHidden:false});
 await p.click('#vt-skin-btn');await p.waitForTimeout(150);check('avocado with none',await st(),{skin:false,svgs:0,toast:true,menu:true});
 await p.keyboard.press('Escape');await p.keyboard.press('Alt+Shift+KeyL');await p.waitForTimeout(300);check('Alt+Shift+L',await st(),{skin:true,svgs:0,pressed:'true'});

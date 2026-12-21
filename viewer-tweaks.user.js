@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.50.0
+// @version      0.50.1
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.50.0';
+  const VERSION = '0.50.1';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -6073,7 +6073,8 @@
   }
   // A bar across the top of each view while a comparison is open: how long
   // before the current study each one was (the dates are read in memory
-  // only). The current study's bar has Copy dates (the priors' dates, as
+  // only), Drop on each prior (that prior goes and the next best one takes
+  // its place). The current study's bar has Copy dates (the priors' dates, as
   // text for a report, put on the clipboard when pressed and nowhere else);
   // the view furthest right has Close all (the whole comparison).
   addStyle(`
@@ -6197,7 +6198,6 @@
       if (sr && typeof sr.dispName === 'string' && sr.dispName) { cmpLast.seriesId = uu; cmpLast.description = sr.dispName; cmpDrop.series = uu; }
     }
   }
-  // (No Drop button since 0.50.0: kept for the matcher's dropped-prior memory.)
   function cmpDropOne(V, id) {
     if (!cmpLast || !id || cmpReopen) return;
     if (!cmpDrop || cmpDrop.series !== cmpLast.seriesId) cmpDrop = { series: cmpLast.seriesId, keys: new Set() };
@@ -6266,6 +6266,7 @@
         b = document.createElement('div');
         b.className = 'vt-cmpbar';
         b.innerHTML = '<span class="vt-cb-mid"><span class="vt-cb-dot"></span><span class="vt-cb-age"></span></span><span class="vt-cb-gap"></span>' +
+          '<button class="vt-cb-drop" title="Drop this prior; the next best one takes its place">Drop</button>' +
           '<button class="vt-cb-copy" title="Copy the dates of the priors shown, as text for a report">Copy dates</button>' +
           '<button class="vt-cb-close" title="Close the comparison (Alt+G)">Close all</button>';
         for (const ev of ['pointerdown', 'mousedown', 'mouseup', 'pointerup', 'pointermove', 'mousemove', 'touchstart', 'touchend', 'auxclick', 'dblclick', 'wheel', 'contextmenu']) b.addEventListener(ev, (e) => { e.stopPropagation(); if (!/contextmenu|wheel|move|touch/.test(ev)) e.preventDefault(); });
@@ -6273,6 +6274,7 @@
           e.stopPropagation(); e.preventDefault();
           const W = findNS(); if (!W) return;
           if (e.target.closest('.vt-cb-close')) cmpClose(W);
+          else if (e.target.closest('.vt-cb-drop') && b.vtId) cmpDropOne(W, b.vtId);
           else if (e.target.closest('.vt-cb-copy')) {
             const btn = b.querySelector('.vt-cb-copy'), text = cmpDatesText(W);
             const show = (msg) => { btn.textContent = msg; btn.classList.add('vt-cb-done'); clearTimeout(btn.vtT); btn.vtT = setTimeout(() => { btn.textContent = 'Copy dates'; btn.classList.remove('vt-cb-done'); }, 1500); };
@@ -6284,6 +6286,7 @@
       b.vtId = isCur ? null : id;
       b.classList.toggle('vt-cb-cur', isCur);
       const ag = b.querySelector('.vt-cb-age'); if (ag.textContent !== age) ag.textContent = age;
+      b.querySelector('.vt-cb-drop').style.display = isCur || !cmpLast ? 'none' : '';
       b.querySelector('.vt-cb-copy').style.display = isCur && !copyShown ? '' : 'none';
       if (isCur) copyShown = true;
       if (!fr.hasAttribute('data-vt-cmpbar')) { fr.setAttribute('data-vt-cmpbar', ''); if (getComputedStyle(fr).position === 'static') { fr.style.position = 'relative'; fr.setAttribute('data-vt-pos', ''); } }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.49.0
+// @version      0.50.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.49.0';
+  const VERSION = '0.50.0';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -6073,8 +6073,9 @@
   }
   // A bar across the top of each view while a comparison is open: how long
   // before the current study each one was (the dates are read in memory
-  // only), Drop (that prior goes and the next best one takes its place) and
-  // Close (the whole comparison).
+  // only). The current study's bar has Copy dates (the priors' dates, as
+  // text for a report, put on the clipboard when pressed and nowhere else);
+  // the view furthest right has Close all (the whole comparison).
   addStyle(`
     .vt-cmpbar { position: absolute; top: 0; left: 0; right: 0; height: 26px; z-index: 2147483001; display: flex; align-items: center; gap: 8px;
       padding: 0 6px 0 10px; box-sizing: border-box; background: linear-gradient(rgba(13, 18, 25, 0.96), rgba(13, 18, 25, 0.88));
@@ -6088,6 +6089,7 @@
     .vt-cmpbar button { all: unset; cursor: pointer; padding: 4px 9px; border-radius: 6px; color: ${C.soft}; font: 500 11.5px/1 ${SANS}; }
     .vt-cmpbar button:hover { background: ${C.hover}; color: ${C.bright}; }
     .vt-cmpbar button.vt-cb-close { color: ${C.dim}; }
+    .vt-cmpbar button.vt-cb-done { color: ${C.accent}; }
     [data-vt-cmpbar] .TLRegion_TO_IV, [data-vt-cmpbar] .TRRegion_TO_IV, [data-vt-cmpbar] .TCRegion_TO_IV { margin-top: 28px !important; }
     [data-vt-cmpbar] .vt-four { top: 40px; }
   `);
@@ -6100,6 +6102,63 @@
     if (n < 350) { const x = Math.round(n / 30.44); return x + (x === 1 ? ' month' : ' months') + way; }
     const y = n / 365.25, x = y < 10 ? Math.round(y * 2) / 2 : Math.round(y);
     return x + (x === 1 ? ' year' : ' years') + way;
+  }
+  // The priors shown, as text for a report: "MRIs from 23 Dec 2025,
+  // 13 May 2024 and 5 Jan 2023" (newest first; one per study; grouped by
+  // modality when they differ). Read when Copy dates is pressed; only the
+  // text goes to the clipboard, nothing is kept or logged.
+  const MOD_NAME = { MR: ['MRI', 'MRIs'], CT: ['CT', 'CTs'], CR: ['X-ray', 'X-rays'], DX: ['X-ray', 'X-rays'], DR: ['X-ray', 'X-rays'],
+    US: ['Ultrasound', 'Ultrasounds'], PT: ['PET', 'PETs'], NM: ['Nuclear medicine study', 'Nuclear medicine studies'],
+    MG: ['Mammogram', 'Mammograms'], XA: ['Angiogram', 'Angiograms'], RF: ['Fluoroscopy study', 'Fluoroscopy studies'] };
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const NOT_IMAGES = /^(SR|PR|KO|OT|DOC|REG|SEG|RWV|AU|ECG)$/;
+  function cmpModality(st, seriesKey) {
+    const list = Array.isArray(st && st.series) ? st.series : [];
+    const own = list.find((x) => x && x.uuid === seriesKey);
+    const m = own && String(own.modality || '').toUpperCase();
+    if (m && !NOT_IMAGES.test(m)) return m;
+    const n = new Map();
+    for (const x of list) { const k = x && String(x.modality || '').toUpperCase(); if (k && !NOT_IMAGES.test(k)) n.set(k, (n.get(k) || 0) + 1); }
+    return [...n].sort((a, b) => b[1] - a[1]).map((x) => x[0])[0] || '';
+  }
+  function cmpDatesText(V) {
+    const mvm = tryq(() => V.MainViewModel.getInstance()), SI = V.StudyIdentifier, cur = tryq(() => V.StudyContext.currentStudy);
+    if (!mvm || !SI) return '';
+    const seen = new Map();
+    for (const k of tryq(() => mvm.getFrameVMKeys()) || []) for (const t of tryq(() => mvm.getFrameViewModel(k).getTileViewModelArray()) || []) tryq(() => {
+      const d = t.getTileModel().getImageData(), sid = d && d.imgInfo && d.imgInfo.studyId;
+      const div = t.getTileView().getTileViewportDiv();
+      if (!div || !div.getBoundingClientRect().width) return; // not on screen
+      if (!sid || (cur && SI.isMatching(sid, cur.studyId)) || seen.has(cmpKey(sid))) return;
+      const st = cmpStudy(V, sid), w = stWhen(st);
+      if (w) seen.set(cmpKey(sid), { t: w.t, mod: cmpModality(st, d.seriesKey) });
+    });
+    const groups = new Map();
+    const day = (t) => { const d = new Date(t); return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); };
+    for (const x of [...seen.values()].sort((a, b) => b.t - a.t)) {
+      if (!groups.has(x.mod)) groups.set(x.mod, []);
+      const g = groups.get(x.mod);
+      if (!g.some((t) => day(t) === day(x.t))) g.push(x.t); // two studies on one day: the day once
+    }
+    const list = (a) => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+    return [...groups].map(([mod, ts]) => {
+      const nm = MOD_NAME[mod] || (mod ? [mod + ' study', mod + ' studies'] : ['Study', 'Studies']);
+      return nm[ts.length > 1 ? 1 : 0] + ' from ' + list(ts.map(day));
+    }).join('; ');
+  }
+  // Plain text to the clipboard (the page is https, so the clipboard is
+  // there; an old browser gets a hidden text box copied instead).
+  function copyText(text, done) {
+    const old = () => {
+      const was = document.activeElement, ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove();
+      if (was && was !== document.body && was.isConnected && typeof was.focus === 'function') try { was.focus(); } catch (e) { /* gone */ }
+      done(ok);
+    };
+    try { navigator.clipboard.writeText(text).then(() => done(true), old); } catch (e) { old(); }
   }
   function cmpSend(V, m, pass) {
     const mvm = tryq(() => V.MainViewModel.getInstance());
@@ -6138,6 +6197,7 @@
       if (sr && typeof sr.dispName === 'string' && sr.dispName) { cmpLast.seriesId = uu; cmpLast.description = sr.dispName; cmpDrop.series = uu; }
     }
   }
+  // (No Drop button since 0.50.0: kept for the matcher's dropped-prior memory.)
   function cmpDropOne(V, id) {
     if (!cmpLast || !id || cmpReopen) return;
     if (!cmpDrop || cmpDrop.series !== cmpLast.seriesId) cmpDrop = { series: cmpLast.seriesId, keys: new Set() };
@@ -6181,7 +6241,7 @@
   const unbar = (f) => { f.removeAttribute('data-vt-cmpbar'); if (f.hasAttribute('data-vt-pos')) { f.removeAttribute('data-vt-pos'); f.style.removeProperty('position'); } };
   function cmpBars() {
     const V = isOn() && findNS(), open = !!V && !!tryq(() => compareOpen(V));
-    // Off: a comparison opened meanwhile is the viewer's own, not one to Drop from.
+    // Off: a comparison opened meanwhile is the viewer's own.
     if (!V) cmpLast = null;
     if (!open) {
       for (const b of document.querySelectorAll('.vt-cmpbar')) b.remove();
@@ -6193,6 +6253,7 @@
     cmpWasOpen = true;
     const mvm = tryq(() => V.MainViewModel.getInstance()), SC = V.StudyContext, SI = V.StudyIdentifier, cur = SC && SC.currentStudy;
     const live = new Set();
+    let copyShown = false; // one Copy dates, on the current study's first view
     for (const k of tryq(() => mvm.getFrameVMKeys()) || []) for (const t of tryq(() => mvm.getFrameViewModel(k).getTileViewModelArray()) || []) {
       const div = tryq(() => t.getTileView().getTileViewportDiv()), fr = div && div.closest('[id^="FrameView"]');
       const id = tryq(() => t.getTileModel().getImageData().imgInfo.studyId);
@@ -6205,24 +6266,33 @@
         b = document.createElement('div');
         b.className = 'vt-cmpbar';
         b.innerHTML = '<span class="vt-cb-mid"><span class="vt-cb-dot"></span><span class="vt-cb-age"></span></span><span class="vt-cb-gap"></span>' +
-          '<button class="vt-cb-drop" title="Drop this prior; the next best one takes its place">Drop</button>' +
-          '<button class="vt-cb-close" title="Close the comparison (Alt+G)">Close</button>';
+          '<button class="vt-cb-copy" title="Copy the dates of the priors shown, as text for a report">Copy dates</button>' +
+          '<button class="vt-cb-close" title="Close the comparison (Alt+G)">Close all</button>';
         for (const ev of ['pointerdown', 'mousedown', 'mouseup', 'pointerup', 'pointermove', 'mousemove', 'touchstart', 'touchend', 'auxclick', 'dblclick', 'wheel', 'contextmenu']) b.addEventListener(ev, (e) => { e.stopPropagation(); if (!/contextmenu|wheel|move|touch/.test(ev)) e.preventDefault(); });
         b.addEventListener('click', (e) => {
           e.stopPropagation(); e.preventDefault();
           const W = findNS(); if (!W) return;
           if (e.target.closest('.vt-cb-close')) cmpClose(W);
-          else if (e.target.closest('.vt-cb-drop') && b.vtId) cmpDropOne(W, b.vtId);
+          else if (e.target.closest('.vt-cb-copy')) {
+            const btn = b.querySelector('.vt-cb-copy'), text = cmpDatesText(W);
+            const show = (msg) => { btn.textContent = msg; btn.classList.add('vt-cb-done'); clearTimeout(btn.vtT); btn.vtT = setTimeout(() => { btn.textContent = 'Copy dates'; btn.classList.remove('vt-cb-done'); }, 1500); };
+            if (!text) show('No dates'); else copyText(text, (ok) => show(ok ? 'Copied' : 'Copy failed'));
+          }
         });
         fr.appendChild(b);
       }
       b.vtId = isCur ? null : id;
       b.classList.toggle('vt-cb-cur', isCur);
       const ag = b.querySelector('.vt-cb-age'); if (ag.textContent !== age) ag.textContent = age;
-      b.querySelector('.vt-cb-drop').style.display = isCur || !cmpLast ? 'none' : '';
+      b.querySelector('.vt-cb-copy').style.display = isCur && !copyShown ? '' : 'none';
+      if (isCur) copyShown = true;
       if (!fr.hasAttribute('data-vt-cmpbar')) { fr.setAttribute('data-vt-cmpbar', ''); if (getComputedStyle(fr).position === 'static') { fr.style.position = 'relative'; fr.setAttribute('data-vt-pos', ''); } }
     }
     for (const b of document.querySelectorAll('.vt-cmpbar')) if (!live.has(b.parentElement)) { b.parentElement && unbar(b.parentElement); b.remove(); }
+    // Close all: on the view furthest right only (the top one if two are).
+    let far = null, fr0 = null;
+    for (const f of live) { const r = f.getBoundingClientRect(); if (!fr0 || r.right > fr0.right + 1 || (Math.abs(r.right - fr0.right) <= 1 && r.top < fr0.top)) { far = f; fr0 = r; } }
+    for (const f of live) { const c = f.querySelector(':scope > .vt-cmpbar .vt-cb-close'); if (c) c.style.display = f === far ? '' : 'none'; }
   }
   // The SR/PDF button does nothing for a study with no structured report or
   // PDF, so it looks switched off there. Only the series' type codes are

@@ -58,8 +58,16 @@ let js=await p.evaluate(()=>window.__t.map(t=>t.j));console.log('after scrolling
 // Scroll the prior back (mouse over it) to slice 3 (its z 45 -> current z 20 = slice 4).
 await p.mouse.move(B1.x+50,B1.y+50);await p.mouse.wheel(0,-100);await p.evaluate(()=>{window.__t[1].j=3});await p.waitForTimeout(400);
 js=await p.evaluate(()=>window.__t.map(t=>t.j));console.log('after scrolling the prior',js);if(js[0]!==4||js[2]!==5)fails.push('follow back '+js);
+// The viewer's own linked scrolling: each step of the prior also moves the current study a little later. No loop.
+await p.evaluate(()=>{const eh=window.vendor.app.viewer.MainViewModel.getInstance().getEventHandler;window.vendor.app.viewer.MainViewModel.prototype.getEventHandler=function(){return{executeActionByType:(a,vt,x,e,t)=>{if(a===1)t.j=Math.min(39,t.j+1);if(a===2)t.j=Math.max(0,t.j-1);t.steps++;
+  if(t===window.__t[1])setTimeout(()=>{const c=window.__t[0];c.j=Math.max(0,Math.min(39,c.j+(a===1?1:-1)));},50);}}};});
+await p.mouse.move(B0.x+50,B0.y+50);await p.mouse.wheel(0,100);await p.evaluate(()=>{window.__t[0].j=12});await p.waitForTimeout(1500);
+const s1=await p.evaluate(()=>window.__t[1].steps);await p.waitForTimeout(1500);const s2=await p.evaluate(()=>window.__t[1].steps);
+js=await p.evaluate(()=>window.__t.map(t=>t.j));console.log('with the viewer echoing: views',js,'prior steps',s1,'then',s2);if(s2!==s1)fails.push('loop with echo '+s1+' '+s2);
+const logN=await p.evaluate(()=>window.vtCR());if(!(logN>0))fails.push('no vtCR log');
 // Unlink: no more following.
 await p.keyboard.down('Shift');await p.mouse.move(600,200);await p.waitForTimeout(100);await p.click('#FrameView1_IV_Tile0 .vt-cb-unlink');await p.keyboard.up('Shift');
+const pj=await p.evaluate(()=>window.__t[1].j);
 await p.mouse.move(B0.x+50,B0.y+50);await p.mouse.wheel(0,100);await p.evaluate(()=>{window.__t[0].j=30});await p.waitForTimeout(400);
-js=await p.evaluate(()=>window.__t.map(t=>t.j));console.log('after unlink',js);if(js[1]!==3)fails.push('unlink '+js);
+js=await p.evaluate(()=>window.__t.map(t=>t.j));console.log('after unlink',js);if(js[1]!==pj)fails.push('unlink '+js);
 console.log(fails.length||errs.length?'FAIL':'PASS',fails,errs);await b.close();if(fails.length||errs.length)process.exit(1)})();

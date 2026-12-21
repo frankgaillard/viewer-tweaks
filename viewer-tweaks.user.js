@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.50.1
+// @version      0.51.0
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.50.1';
+  const VERSION = '0.51.0';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -6091,6 +6091,11 @@
     .vt-cmpbar button:hover { background: ${C.hover}; color: ${C.bright}; }
     .vt-cmpbar button.vt-cb-close { color: ${C.dim}; }
     .vt-cmpbar button.vt-cb-done { color: ${C.accent}; }
+    /* Co-register and Unlink: only while Shift is held, on priors. */
+    .vt-cmpbar .vt-cb-reg, .vt-cmpbar .vt-cb-unlink { display: none; color: ${C.accent}; }
+    html.vt-shift .vt-cmpbar:not(.vt-cb-cur) .vt-cb-reg, html.vt-shift .vt-cmpbar.vt-cb-linked .vt-cb-unlink { display: inline-block; }
+    html.vt-creg [id^="FrameView"] { cursor: crosshair !important; }
+    html.vt-creg [id^="FrameView"] * { cursor: crosshair !important; }
     [data-vt-cmpbar] .TLRegion_TO_IV, [data-vt-cmpbar] .TRRegion_TO_IV, [data-vt-cmpbar] .TCRegion_TO_IV { margin-top: 28px !important; }
     [data-vt-cmpbar] .vt-four { top: 40px; }
   `);
@@ -6244,6 +6249,7 @@
     // Off: a comparison opened meanwhile is the viewer's own.
     if (!V) cmpLast = null;
     if (!open) {
+      if (creg) cregEnd('');
       for (const b of document.querySelectorAll('.vt-cmpbar')) b.remove();
       for (const f of document.querySelectorAll('[data-vt-cmpbar]')) unbar(f);
       if (cmpWasOpen && !cmpReopen) cmpDrop = null;
@@ -6266,6 +6272,8 @@
         b = document.createElement('div');
         b.className = 'vt-cmpbar';
         b.innerHTML = '<span class="vt-cb-mid"><span class="vt-cb-dot"></span><span class="vt-cb-age"></span></span><span class="vt-cb-gap"></span>' +
+          '<button class="vt-cb-reg" title="Line this prior up with the current study: click a landmark in the current study, then the same landmark here">Co-register</button>' +
+          '<button class="vt-cb-unlink" title="Stop scrolling this prior with the current study">Unlink</button>' +
           '<button class="vt-cb-drop" title="Drop this prior; the next best one takes its place">Drop</button>' +
           '<button class="vt-cb-copy" title="Copy the dates of the priors shown, as text for a report">Copy dates</button>' +
           '<button class="vt-cb-close" title="Close the comparison (Alt+G)">Close all</button>';
@@ -6275,6 +6283,8 @@
           const W = findNS(); if (!W) return;
           if (e.target.closest('.vt-cb-close')) cmpClose(W);
           else if (e.target.closest('.vt-cb-drop') && b.vtId) cmpDropOne(W, b.vtId);
+          else if (e.target.closest('.vt-cb-reg') && b.vtId) cregStart(W, b.vtId);
+          else if (e.target.closest('.vt-cb-unlink') && b.vtId) { coreg.delete(cregKey(W, b.vtId)); cmpBars(); }
           else if (e.target.closest('.vt-cb-copy')) {
             const btn = b.querySelector('.vt-cb-copy'), text = cmpDatesText(W);
             const show = (msg) => { btn.textContent = msg; btn.classList.add('vt-cb-done'); clearTimeout(btn.vtT); btn.vtT = setTimeout(() => { btn.textContent = 'Copy dates'; btn.classList.remove('vt-cb-done'); }, 1500); };
@@ -6285,7 +6295,10 @@
       }
       b.vtId = isCur ? null : id;
       b.classList.toggle('vt-cb-cur', isCur);
-      const ag = b.querySelector('.vt-cb-age'); if (ag.textContent !== age) ag.textContent = age;
+      const linked = !isCur && coreg.has(cregKey(V, id));
+      const ag = b.querySelector('.vt-cb-age'), agt = age + (linked ? ' · linked' : '');
+      if (ag.textContent !== agt) ag.textContent = agt;
+      b.classList.toggle('vt-cb-linked', linked);
       b.querySelector('.vt-cb-drop').style.display = isCur || !cmpLast ? 'none' : '';
       b.querySelector('.vt-cb-copy').style.display = isCur && !copyShown ? '' : 'none';
       if (isCur) copyShown = true;
@@ -6297,6 +6310,192 @@
     for (const f of live) { const r = f.getBoundingClientRect(); if (!fr0 || r.right > fr0.right + 1 || (Math.abs(r.right - fr0.right) <= 1 && r.top < fr0.top)) { far = f; fr0 = r; } }
     for (const f of live) { const c = f.querySelector(':scope > .vt-cmpbar .vt-cb-close'); if (c) c.style.display = f === far ? '' : 'none'; }
   }
+  // ---- Co-registration of priors: one landmark each ----------------------
+  // Shift + Co-register on a prior's bar, then a click on a landmark in the
+  // current study and a click on the same landmark in that prior. Each click
+  // becomes a point in that study's patient coordinates (from where the
+  // image's corners are on screen and the image's own position, direction
+  // and pixel size, as in its header), and the difference between the two
+  // is kept for that prior: every series of it then lines up with the
+  // current study, in any plane. While a comparison is open, scrolling a
+  // view moves each view of another linked study whose plane is the same
+  // (within 30 degrees) to the slice through the same anatomy, a slice at a
+  // time with the viewer's own next/previous slice. Views in other planes
+  // are left alone. Links are kept in memory only (never stored), for this
+  // current study, until the viewer window closes.
+  const coreg = new Map();
+  let creg = null;
+  const cregKey = (V, priorId) => { const cur = tryq(() => V.StudyContext.currentStudy); return cmpKey(cur && cur.studyId) + '>' + cmpKey(priorId); };
+  const nums = (v, n) => {
+    let a = null;
+    if (Array.isArray(v)) a = v.map(Number);
+    else if (typeof v === 'string') a = v.split(/[\\,\s]+/).filter(Boolean).map(Number);
+    else if (v && typeof v === 'object') a = [v.x, v.y, v.z].map(Number);
+    return a && a.length >= n && a.slice(0, n).every(Number.isFinite) ? a.slice(0, n) : null;
+  };
+  // An image's place in its study: first pixel's centre, row and column
+  // directions, pixel size (between rows, between columns), size, normal.
+  function imgGeo(r) {
+    if (!r) return null;
+    const pos = nums(r.pos, 3), ps = nums(r.psize, 2), cos = nums(r.cos, 6);
+    const rc = nums([r.rowCosX, r.rowCosY, r.rowCosZ], 3) || (cos && cos.slice(0, 3)), cc = nums([r.colCosX, r.colCosY, r.colCosZ], 3) || (cos && cos.slice(3, 6));
+    const cols = +r.cols, rows = +r.rows;
+    if (!pos || !ps || !rc || !cc || !(cols > 0) || !(rows > 0)) return null;
+    const n = [rc[1] * cc[2] - rc[2] * cc[1], rc[2] * cc[0] - rc[0] * cc[2], rc[0] * cc[1] - rc[1] * cc[0]];
+    const nl = Math.hypot(...n);
+    if (!(nl > 0.5)) return null;
+    return { pos, ps, rc, cc, cols, rows, n: n.map((x) => x / nl) };
+  }
+  const geoAt = (G, u, v) => [0, 1, 2].map((i) => G.pos[i] + G.rc[i] * u * G.ps[1] + G.cc[i] * v * G.ps[0]);
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  // The views on screen: each with its study, image, slice index and the
+  // series' images (only geometry and identifiers are read).
+  function cregViews(V) {
+    const mvm = tryq(() => V.MainViewModel.getInstance()), list = [];
+    for (const k of tryq(() => mvm.getFrameVMKeys()) || []) for (const t of tryq(() => mvm.getFrameViewModel(k).getTileViewModelArray()) || []) tryq(() => {
+      const div = t.getTileView().getTileViewportDiv();
+      if (!div || !div.getBoundingClientRect().width) return;
+      const d = t.getTileModel().getImageData(), info = d && d.imgInfo, sid = info && info.studyId;
+      const G = imgGeo(info), j = t.getImageDataIndex();
+      if (!sid || !G || typeof j !== 'number') return;
+      list.push({ t, div, d, info, sid, G, j });
+    });
+    return list;
+  }
+  // The series' images in slice order, matched to the view's slice index.
+  function cregStack(V, w) {
+    const st = cmpStudy(V, w.sid), sr = st && Array.isArray(st.series) && st.series.find((x) => x && x.uuid === w.d.seriesKey);
+    const ims = sr && Array.isArray(sr.images) ? sr.images : null;
+    if (!ims || ims.length < 2) return null;
+    const at = ims.findIndex((x) => x && x.iuid === w.info.iuid);
+    if (at < 0) return null;
+    // One plane only, positions in order along it (no mixed-plane localisers).
+    const d = [];
+    for (let k = 0; k < ims.length; k++) {
+      const G = imgGeo(ims[k]);
+      if (!G || Math.abs(dot3(G.n, w.G.n)) < 0.999) return null;
+      d.push(dot3(G.pos, w.G.n));
+    }
+    const steps = d.slice(1).map((x, k) => x - d[k]);
+    if (!(steps.every((x) => x > 0) || steps.every((x) => x < 0))) return null;
+    const gap = steps.map(Math.abs).sort((a, b) => a - b)[steps.length >> 1];
+    return { ims, shift: w.j - at, gap };
+  }
+  // A click in a view: its point in that study's patient coordinates.
+  function cregPoint(w, clientX, clientY) {
+    const tr = tryq(() => w.d.getTransformation());
+    const L = nums(tr && tr.imageLeftTopInViewport, 2), R = nums(tr && tr.imageRightTopInViewport, 2), B = nums(tr && tr.imageLeftBottomInViewport, 2);
+    if (!L || !R || !B) return null;
+    const r = w.div.getBoundingClientRect(), x = clientX - r.left, y = clientY - r.top;
+    const ax = R[0] - L[0], ay = R[1] - L[1], bx = B[0] - L[0], by = B[1] - L[1], det = ax * by - ay * bx;
+    if (Math.abs(det) < 1e-6) return null;
+    const a = ((x - L[0]) * by - (y - L[1]) * bx) / det, b = (ax * (y - L[1]) - ay * (x - L[0])) / det;
+    if (a < -0.02 || a > 1.02 || b < -0.02 || b > 1.02) return null;
+    return geoAt(w.G, a * w.G.cols - 0.5, b * w.G.rows - 0.5);
+  }
+  function cregStart(V, priorId) {
+    creg = { priorId, step: 1, Xc: null };
+    document.documentElement.classList.add('vt-creg');
+    toast('Click a landmark in the current study (Esc to cancel)', 'centre');
+  }
+  function cregEnd(msg) {
+    creg = null;
+    document.documentElement.classList.remove('vt-creg');
+    if (msg) toast(msg, 'centre');
+    cmpBars();
+  }
+  // The landmark clicks are taken at the pointer press, before anything
+  // else sees them: stopping it there also stops the mouse press and
+  // release that would follow (so no window/level or measurement starts);
+  // the click that still follows is dropped too.
+  let cregEat = 0;
+  window.addEventListener('pointerdown', (e) => {
+    if (!creg || e.button !== 0) return;
+    const V = isOn() && findNS();
+    if (!V || !tryq(() => compareOpen(V))) { cregEnd(''); return; }
+    const w = cregViews(V).find((x) => x.div.contains(e.target));
+    if (!w) return; // the bars and the rest of the page work as usual
+    e.preventDefault(); e.stopImmediatePropagation(); cregEat = Date.now() + 1000;
+    const cur = tryq(() => V.StudyContext.currentStudy), SI = V.StudyIdentifier;
+    const isCur = !!(cur && tryq(() => SI.isMatching(cur.studyId, w.sid))), isPrior = !!tryq(() => SI.isMatching(creg.priorId, w.sid));
+    const X = cregPoint(w, e.clientX, e.clientY);
+    if (creg.step === 1) {
+      if (!isCur) { toast('First click the landmark in the current study', 'centre'); return; }
+      if (!X) { toast('Click on the image itself', 'centre'); return; }
+      creg.Xc = X; creg.step = 2;
+      toast('Now click the same landmark in this prior', 'centre');
+      return;
+    }
+    if (!isPrior) { toast(isCur ? 'Now click the same landmark in the prior' : 'Click the landmark in the prior you chose', 'centre'); return; }
+    if (!X) { toast('Click on the image itself', 'centre'); return; }
+    coreg.set(cregKey(V, creg.priorId), [0, 1, 2].map((i) => creg.Xc[i] - X[i]));
+    cregLast = new WeakMap();
+    cregEnd('Linked: this prior now scrolls with the current study');
+  }, true);
+  for (const ev of ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick']) window.addEventListener(ev, (e) => {
+    if (Date.now() < cregEat && e.button === 0) { e.preventDefault(); e.stopImmediatePropagation(); if (ev === 'click' || ev === 'dblclick') cregEat = 0; }
+  }, true);
+  window.addEventListener('keydown', (e) => { if (creg && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cregEnd('Co-registration cancelled'); } }, true);
+
+  // Keeping linked views together. The view that moved is the one under
+  // the mouse (wheel, drag or keys there); views moved by the script, or
+  // by the viewer in step with it, are not followed back.
+  let cregLast = new WeakMap(), cregHover = null, cregUserAt = 0, cregQuiet = 0;
+  // Series whose image order did not match the view's: not moved again.
+  const cregBad = new Set();
+  const cregMark = (e) => { const t = e.target; cregHover = t && t.closest ? t.closest('[id^="FrameView"]') : null; if (e.type !== 'mousemove' || e.buttons) cregUserAt = Date.now(); };
+  for (const ev of ['mousemove', 'wheel', 'mousedown', 'keydown']) window.addEventListener(ev, cregMark, { capture: true, passive: true });
+  function cregSync() {
+    if (!coreg.size || creg) return;
+    const V = isOn() && findNS();
+    if (!V || !tryq(() => compareOpen(V))) { cregLast = new WeakMap(); return; }
+    const views = cregViews(V), SI = V.StudyIdentifier, cur = tryq(() => V.StudyContext.currentStudy);
+    if (!cur) return;
+    const offOf = (w) => tryq(() => SI.isMatching(cur.studyId, w.sid)) ? [0, 0, 0] : coreg.get(cregKey(V, w.sid)) || null;
+    // Just after the script's own steps (the viewer may move linked views
+    // in step): wait, and look at what changed once things have settled.
+    if (Date.now() < cregQuiet) return;
+    // A view moved by the script earlier: was it the image expected?
+    for (const w of views) {
+      const want = cregLast.get(w.t);
+      if (want && want.iuid && w.j === want.j && w.info.iuid !== want.iuid) cregBad.add(w.d.seriesKey);
+    }
+    let lead = null;
+    for (const w of views) {
+      const was = cregLast.get(w.t);
+      if (was && was.j !== w.j && cregHover && cregHover.contains(w.div) && Date.now() - cregUserAt < 2000) lead = w;
+    }
+    for (const w of views) { const was = cregLast.get(w.t); cregLast.set(w.t, { j: w.j, iuid: was && was.j === w.j ? was.iuid : null }); }
+    if (!lead) return;
+    const O = offOf(lead);
+    if (!O) return;
+    // The middle of the leading slice, in the current study's coordinates.
+    const Pc = geoAt(lead.G, lead.G.cols / 2, lead.G.rows / 2).map((x, i) => x + O[i]);
+    const eh = tryq(() => V.MainViewModel.getInstance().getEventHandler()), A = V.ActionMessageType, VT = V.ViewType;
+    if (!eh || !A || !VT) return;
+    for (const w of views) {
+      if (w === lead || tryq(() => SI.isMatching(w.sid, lead.sid))) continue;
+      const Ow = offOf(w);
+      if (!Ow || Math.abs(dot3(w.G.n, lead.G.n)) < 0.866) continue;
+      if (cregBad.has(w.d.seriesKey)) continue;
+      const S = cregStack(V, w);
+      if (!S) continue;
+      const P = Pc.map((x, i) => x - Ow[i]);
+      let best = -1, bd = Infinity;
+      S.ims.forEach((im, k) => { const p = nums(im && im.pos, 3); if (p) { const dd = Math.abs(dot3(w.G.n, [P[0] - p[0], P[1] - p[1], P[2] - p[2]])); if (dd < bd) { bd = dd; best = k; } } });
+      if (best < 0 || bd > S.gap * 1.5) continue; // outside this stack
+      const want = best + S.shift;
+      let steps = want - w.j;
+      if (!steps) continue;
+      const act = steps > 0 ? A.NextSlice : A.PrevSlice;
+      steps = Math.min(Math.abs(steps), 80);
+      for (let i = 0; i < steps; i++) tryq(() => eh.executeActionByType(act, VT.Tile, null, null, w.t));
+      cregLast.set(w.t, { j: steps === Math.abs(want - w.j) ? want : tryq(() => w.t.getImageDataIndex()), iuid: steps === Math.abs(want - w.j) ? S.ims[best].iuid : null });
+      cregQuiet = Date.now() + 300;
+    }
+  }
+  setInterval(cregSync, 100);
+
   // The SR/PDF button does nothing for a study with no structured report or
   // PDF, so it looks switched off there. Only the series' type codes are
   // checked; nothing else about the study is read.

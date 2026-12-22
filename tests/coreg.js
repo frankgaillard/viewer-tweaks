@@ -4,7 +4,7 @@
 // plane to the same anatomy (not a view in another plane). Made-up studies
 // and geometry only.
 const {chromium}=require('playwright');const fs=require('fs');const path=require('path');
-(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:1200,height:500}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:1200,height:500}});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(/co-registration sync/.test(m.text()))console.log(m.text().split('\n').slice(-14).join('\n'))});
 const src=fs.readFileSync(path.join(__dirname,'..','viewer-tweaks.user.js'),'utf8');
 await p.setContent('<html><body style="margin:0;background:#000"><div id="wrap" style="display:flex;height:400px"></div></body></html>');
 await p.evaluate(()=>{
@@ -25,7 +25,7 @@ await p.evaluate(()=>{
     Object.assign(t,{getTileView:()=>({getTileViewportDiv:()=>vp}),getTileModel:()=>({getImageData:()=>d}),getImageDataIndex:()=>t.j});tiles.push(t);return t;};
   window.__t=[mk(cur,cur.series[0],10,0),mk(pri,pri.series[0],9,1),mk(pri,pri.series[1],5,2)];
   class MVM{notifyContainer(){}getFrameVMKeys(){return tiles.map((t,i)=>i)}getFrameViewModel(k){return{getTileViewModelArray:()=>[tiles[k]]}}
-    getEventHandler(){return{executeActionByType:(a,vt,x,e,t)=>{if(a===1)t.j=Math.min(39,t.j+1);if(a===2)t.j=Math.max(0,t.j-1);t.steps++;}}}}
+    getEventHandler(){return{executeActionByType:(a,vt,x,e,t)=>{const g=t.gain||1;if(a===1)t.j=Math.min(39,t.j+g);if(a===2)t.j=Math.max(0,t.j-g);t.steps++;}}}}
   const inst=new MVM();MVM.getInstance=()=>inst;
   window.vendor={app:{viewer:{MainViewModel:MVM,ActionMessageType:{NextSlice:1,PrevSlice:2},ViewType:{Tile:3},ExtOperation:{SameSeriesComparisons:10},LayoutLocalText:{G3087:'Compare'},LayoutHelper:{viewerReady:true},
     LayoutManager:{instance:{layoutModel:{getStep:()=>window.__step}}},StudyIdentifier:{isMatching:isM},StudyContext:SC,StudyService:{patientHistoryMap:{p:[cur,pri]}}}}};
@@ -58,6 +58,11 @@ let js=await p.evaluate(()=>window.__t.map(t=>t.j));console.log('after scrolling
 // Scroll the prior back (mouse over it) to slice 3 (its z 45 -> current z 20 = slice 4).
 await p.mouse.move(B1.x+50,B1.y+50);await p.mouse.wheel(0,-100);await p.evaluate(()=>{window.__t[1].j=3});await p.waitForTimeout(400);
 js=await p.evaluate(()=>window.__t.map(t=>t.j));console.log('after scrolling the prior',js);if(js[0]!==4||js[2]!==5)fails.push('follow back '+js);
+// A thick-slice display: one next-slice step on the prior crosses 3 images. Current to slice 26 (z 130) -> prior slice 25 (its z 155), to within half a step.
+await p.evaluate(()=>{window.__t[1].gain=3});
+await p.mouse.move(B0.x+50,B0.y+50);await p.mouse.wheel(0,100);await p.evaluate(()=>{window.__t[0].j=26});await p.waitForTimeout(2500);
+js=await p.evaluate(()=>window.__t.map(t=>t.j));console.log('thick prior',js);if(Math.abs(js[1]-25)>1)await p.evaluate(()=>window.vtCR());if(Math.abs(js[1]-25)>1||js[0]!==26)fails.push('thick '+js);
+await p.evaluate(()=>{window.__t[1].gain=1});
 // The viewer's own linked scrolling: each step of the prior also moves the current study a little later. No loop.
 await p.evaluate(()=>{const eh=window.vendor.app.viewer.MainViewModel.getInstance().getEventHandler;window.vendor.app.viewer.MainViewModel.prototype.getEventHandler=function(){return{executeActionByType:(a,vt,x,e,t)=>{if(a===1)t.j=Math.min(39,t.j+1);if(a===2)t.j=Math.max(0,t.j-1);t.steps++;
   if(t===window.__t[1])setTimeout(()=>{const c=window.__t[0];c.j=Math.max(0,Math.min(39,c.j+(a===1?1:-1)));},50);}}};});

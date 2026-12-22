@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Viewer tweaks
 // @namespace    frankgaillard.viewer-tweaks
-// @version      0.51.1
+// @version      0.51.2
 // @description  Personal display preferences.
 // @match        https://pacs.mh.org.au/ImageViewer/*
 // @grant        none
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   // Shown in the avocado menu; the same as @version above (a test checks).
-  const VERSION = '0.51.1';
+  const VERSION = '0.51.2';
 
   // Styles go straight into the page (the script runs in the page so it can
   // reach the viewer's own objects for the linked MPR planes).
@@ -6429,7 +6429,7 @@
     if (!isPrior) { toast(isCur ? 'Now click the same landmark in the prior' : 'Click the landmark in the prior you chose', 'centre'); return; }
     if (!X) { toast('Click on the image itself', 'centre'); return; }
     coreg.set(cregKey(V, creg.priorId), [0, 1, 2].map((i) => creg.Xc[i] - X[i]));
-    cregLast = new WeakMap();
+    cregLast = new WeakMap(); cregAim = null;
     cregEnd('Linked: this prior now scrolls with the current study');
   }, true);
   for (const ev of ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick']) window.addEventListener(ev, (e) => {
@@ -6446,79 +6446,98 @@
   const cregLog = [], cregDirs = new WeakMap();
   const cregNote = (x) => { cregLog.push(new Date().toTimeString().slice(0, 8) + ' ' + x); if (cregLog.length > 60) cregLog.shift(); };
   try { window.vtCR = () => { console.log('co-registration sync, last ' + cregLog.length + ' events\n' + cregLog.join('\n')); return cregLog.length; }; } catch (e) { /* no console hook */ }
-  // Series whose image order did not match the view's: not moved again.
-  const cregBad = new Set();
+  // Per view: images crossed by one next-slice step (measured), the steps
+  // just sent, and the place the views were last sent to (for up to three
+  // corrections once the steps have landed).
+  const cregGain = new WeakMap(), cregPend = new WeakMap();
+  let cregAim = null;
   const cregMark = (e) => { const t = e.target; cregHover = t && t.closest ? t.closest('[id^="FrameView"]') : null; if (e.type !== 'mousemove' || e.buttons) cregUserAt = Date.now(); };
   for (const ev of ['mousemove', 'wheel', 'mousedown', 'keydown']) window.addEventListener(ev, cregMark, { capture: true, passive: true });
   function cregSync() {
     if (!coreg.size || creg) return;
     const V = isOn() && findNS();
-    if (!V || !tryq(() => compareOpen(V))) { cregLast = new WeakMap(); return; }
+    if (!V || !tryq(() => compareOpen(V))) { cregLast = new WeakMap(); cregAim = null; return; }
     const views = cregViews(V), SI = V.StudyIdentifier, cur = tryq(() => V.StudyContext.currentStudy);
     if (!cur) return;
     const offOf = (w) => tryq(() => SI.isMatching(cur.studyId, w.sid)) ? [0, 0, 0] : coreg.get(cregKey(V, w.sid)) || null;
     // Just after the script's own steps (the viewer may move linked views
     // in step): wait, and look at what changed once things have settled.
     if (Date.now() < cregQuiet) return;
-    // A view moved by the script earlier: was it the image expected?
+    // Views the script stepped last time: how far did one step really go?
+    // (On a thick-slice display one next-slice step may cross several
+    // images of the series underneath.)
+    // A move you made since the script's last steps (wheel, key or drag);
+    // the viewer's own linked scrolling may also move views in answer to
+    // the script's steps: those are not followed.
+    const yours = cregUserAt > cregStepAt && Date.now() - cregUserAt < 1000;
+    const pended = new Set();
     for (const w of views) {
-      const want = cregLast.get(w.t);
-      if (want && want.iuid && w.j === want.j && w.info.iuid !== want.iuid) cregBad.add(w.d.seriesKey);
+      const pd = cregPend.get(w.t);
+      if (!pd) continue;
+      if (yours && cregHover && cregHover.contains(w.div)) { cregPend.delete(w.t); continue; } // yours wins
+      cregPend.delete(w.t); pended.add(w.t);
+      const moved = w.j - pd.from;
+      if (moved && Math.sign(moved) === Math.sign(pd.steps)) {
+        const g = Math.min(20, Math.max(0.2, Math.abs(moved) / Math.abs(pd.steps)));
+        cregGain.set(w.t, g);
+        cregNote('view ' + views.indexOf(w) + ': ' + Math.abs(pd.steps) + ' steps moved ' + Math.abs(moved) + ' images (' + g.toFixed(1) + ' a step)');
+      } else cregNote('view ' + views.indexOf(w) + ': ' + Math.abs(pd.steps) + ' steps moved ' + moved + ' images');
     }
     let lead = null;
-    // Only a move you made: a wheel, key or drag over that view after the
-    // script last stepped anything (the viewer's own linked scrolling may
-    // move views in answer to the script's steps; those are not followed).
-    const yours = cregUserAt > cregStepAt && Date.now() - cregUserAt < 1000;
     for (const w of views) {
       const was = cregLast.get(w.t);
-      if (was && was.j !== w.j) {
+      if (was !== undefined && was !== w.j && !pended.has(w.t)) {
         if (yours && cregHover && cregHover.contains(w.div)) lead = w;
-        else cregNote('view ' + views.indexOf(w) + ' moved ' + (w.j - was.j) + ' slices, not by you: not followed');
+        else cregNote('view ' + views.indexOf(w) + ' moved ' + (w.j - was) + ' slices, not by you: not followed');
       }
     }
-    for (const w of views) { const was = cregLast.get(w.t); cregLast.set(w.t, { j: w.j, iuid: was && was.j === w.j ? was.iuid : null }); }
-    if (!lead) return;
-    cregNote('you moved view ' + views.indexOf(lead));
-    const O = offOf(lead);
-    if (!O) return;
-    // The middle of the leading slice, in the current study's coordinates.
-    const Pc = geoAt(lead.G, lead.G.cols / 2, lead.G.rows / 2).map((x, i) => x + O[i]);
+    for (const w of views) cregLast.set(w.t, w.j);
+    if (lead) {
+      const O = offOf(lead);
+      if (!O) return;
+      cregNote('you moved view ' + views.indexOf(lead));
+      // The middle of the leading slice, in the current study's coordinates.
+      cregAim = { Pc: geoAt(lead.G, lead.G.cols / 2, lead.G.rows / 2).map((x, i) => x + O[i]), n: lead.G.n, sid: lead.sid, tries: 0 };
+    } else if (!cregAim || cregAim.tries >= 3 || yours) { if (yours && cregAim) cregAim.tries = 3; return; }
+    else cregAim.tries++; // a correction, once the last steps have landed
+    const aim = cregAim;
     const eh = tryq(() => V.MainViewModel.getInstance().getEventHandler()), A = V.ActionMessageType, VT = V.ViewType;
     if (!eh || !A || !VT) return;
+    let stepped = false;
     for (const w of views) {
-      if (w === lead || tryq(() => SI.isMatching(w.sid, lead.sid))) continue;
+      if (tryq(() => SI.isMatching(w.sid, aim.sid))) continue;
       const Ow = offOf(w);
-      if (!Ow || Math.abs(dot3(w.G.n, lead.G.n)) < 0.866) continue;
-      if (cregBad.has(w.d.seriesKey)) continue;
+      if (!Ow || Math.abs(dot3(w.G.n, aim.n)) < 0.866) continue;
       const S = cregStack(V, w);
       if (!S) continue;
-      const P = Pc.map((x, i) => x - Ow[i]);
+      const P = aim.Pc.map((x, i) => x - Ow[i]);
       let best = -1, bd = Infinity;
       S.ims.forEach((im, k) => { const p = nums(im && im.pos, 3); if (p) { const dd = Math.abs(dot3(w.G.n, [P[0] - p[0], P[1] - p[1], P[2] - p[2]])); if (dd < bd) { bd = dd; best = k; } } });
-      if (best < 0 || bd > S.gap * 1.5) { cregNote('view ' + views.indexOf(w) + ': outside its stack by ' + bd.toFixed(0) + ' mm'); continue; } // outside this stack
-      const want = best + S.shift;
-      let steps = want - w.j;
-      cregNote('view ' + views.indexOf(w) + ': at ' + w.j + ', wants ' + want + ' (nearest slice ' + bd.toFixed(1) + ' mm off, spacing ' + S.gap.toFixed(1) + ' mm)');
-      if (!steps) continue;
+      if (best < 0 || bd > S.gap * 1.5) { if (lead) cregNote('view ' + views.indexOf(w) + ': outside its stack by ' + bd.toFixed(0) + ' mm'); continue; } // outside this stack
+      const want = best + S.shift, diff = want - w.j, g = cregGain.get(w.t) || 1;
+      // Close enough: within about half of one of its steps.
+      if (Math.abs(diff) < Math.max(1, g * 0.6)) continue;
+      const steps = Math.sign(diff) * Math.min(80, Math.max(1, Math.round(Math.abs(diff) / g)));
+      cregNote('view ' + views.indexOf(w) + ': at ' + w.j + ', wants ' + want + (lead ? '' : ' (correction)') + ', ' + Math.abs(steps) + ' steps (nearest slice ' + bd.toFixed(1) + ' mm off, spacing ' + S.gap.toFixed(1) + ' mm)');
       // Pushed back and forth: stop, rather than scroll on and on.
       const dirs = (cregDirs.get(w.t) || []).filter((x) => Date.now() - x.at < 4000);
       dirs.push({ at: Date.now(), s: Math.sign(steps) });
       cregDirs.set(w.t, dirs);
       const flips = dirs.slice(1).filter((x, k) => x.s !== dirs[k].s).length;
-      if (flips >= 4) {
-        for (const k of [...coreg.keys()]) if (k.endsWith('>' + cmpKey(w.sid)) || offOf(lead) && k.endsWith('>' + cmpKey(lead.sid))) coreg.delete(k);
+      if (flips >= 5) {
+        for (const k of [...coreg.keys()]) if (k.endsWith('>' + cmpKey(w.sid)) || k.endsWith('>' + cmpKey(aim.sid))) coreg.delete(k);
+        cregAim = null;
         cregNote('view ' + views.indexOf(w) + ' kept being pushed back and forth: unlinked');
         toast('Co-registration stopped: the views kept pulling against each other. Is the viewer\'s own IntelliScroll on between them?', 'centre');
         cmpBars();
         return;
       }
       const act = steps > 0 ? A.NextSlice : A.PrevSlice;
-      steps = Math.min(Math.abs(steps), 80);
-      for (let i = 0; i < steps; i++) tryq(() => eh.executeActionByType(act, VT.Tile, null, null, w.t));
-      cregLast.set(w.t, { j: steps === Math.abs(want - w.j) ? want : tryq(() => w.t.getImageDataIndex()), iuid: steps === Math.abs(want - w.j) ? S.ims[best].iuid : null });
-      cregQuiet = Date.now() + 300; cregStepAt = Date.now();
+      for (let i = 0; i < Math.abs(steps); i++) tryq(() => eh.executeActionByType(act, VT.Tile, null, null, w.t));
+      cregPend.set(w.t, { from: w.j, steps });
+      stepped = true;
     }
+    if (stepped) { cregQuiet = Date.now() + 300; cregStepAt = Date.now(); }
   }
   setInterval(cregSync, 100);
 
